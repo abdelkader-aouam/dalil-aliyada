@@ -1,0 +1,499 @@
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const today = () => new Date().toISOString().slice(0,10);
+const addDays = (d,n)=>{const x=new Date(d+"T12:00:00");x.setDate(x.getDate()+n);return x.toISOString().slice(0,10)};
+const money = n => (Number(n)||0).toLocaleString("fr-FR") + " درهم";
+const SPECIALTIES = {generale:"طب عام",dentaire:"طب الأسنان",pediatrie:"طب الأطفال",gyneco:"النساء والتوليد",ophtalmo:"طب العيون",dermato:"الجلد",cardio:"القلب",ortho:"العظام",autre:"تخصص آخر"};
+const TYPES = {dentaire:["Consultation","Détartrage","Soin / Carie","Extraction","Prothèse","Orthodontie","Implant"],
+ default:["Consultation","Contrôle","Suivi","Urgence","Bilan","Vaccination","Petite chirurgie"]};
+const STATUS = {scheduled:"مجدول",arrived:"وصل — كيتسنى",in_chair:"في الكرسي",done:"سالا",no_show:"ما جاش",cancelled:"ملغي",pending_online:"حجز أونلاين — كينتظر التأكيد"};
+let S = null, tab = "today", calDate = today(), search = "", docFilter = "all";
+let token = localStorage.getItem("iyada-token") || "";
+
+async function api(body){
+  const r = await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,token})});
+  const j = await r.json().catch(()=>({ok:false,error:"خطأ في الاتصال"}));
+  if(!j.ok) throw new Error(j.error||"وقع مشكل");
+  return j;
+}
+async function act(kind,op,item){ S = await api({action:"act",kind,op,item}); render(); }
+function types(){ return TYPES[S.clinic.specialty] || TYPES.default; }
+function patient(id){ return (S.patients||[]).find(p=>p.id===id); }
+function remaining(pid){
+  const works=(S.works||[]).filter(w=>w.patientId===pid).reduce((a,w)=>a+ +w.amountTotal,0);
+  const paid=(S.payments||[]).filter(p=>p.patientId===pid).reduce((a,p)=>a+ +p.amount,0);
+  return works-paid;
+}
+function wa(phone,text){ const n=String(phone||"").replace(/\D/g,"").replace(/^0/,"212"); return "https://wa.me/"+n+"?text="+encodeURIComponent(text); }
+function modal(html){ $("#modal").innerHTML = `<div class="overlay" onclick="if(event.target===this)closeModal()"><div class="sheet">${html}</div></div>`; }
+function closeModal(){ $("#modal").innerHTML=""; }
+function err(e){ alert(e.message||e); }
+
+function loginView(msg){
+  $("#app").innerHTML = `<main><div class="login">
+    <img class="hero" src="icon-512.png" alt="طبيبة بالسماعة">
+    <h1>دليل العيادة</h1>
+    <p class="muted">المواعيد، قاعة الانتظار، ملفات المرضى، الراديوات، وثائق CNSS وCNOPS، الحجز أونلاين والإحصائيات — كلشي في بلاصة وحدة، لأي عيادة.</p>
+    ${msg?`<div class="err">${esc(msg)}</div>`:""}
+    <div class="card"><h2>ما عندكش عيادة؟ دخل للتجربة نيشان</h2>
+      <button class="big" onclick="demoLogin()">دخل للتجربة بلا كلمة سر</button>
+      <p class="muted">عيادة مثال ببيانات fake موسومة. ما تحطش فيها بيانات حقيقية.</p></div>
+    <div class="card"><h2>عندك حساب؟ دخل</h2>
+      <input id="li-user" placeholder="اسم المستخدم" autocomplete="username">
+      <input id="li-pass" type="password" placeholder="كلمة السر" autocomplete="current-password">
+      <button class="big" onclick="login()">دخول</button></div>
+    <div class="card"><h2>عندك عيادة؟ حل حسابك</h2>
+      <input id="su-name" placeholder="الاسم الكامل *">
+      <input id="su-clinic" placeholder="اسم العيادة (اختياري)">
+      <select id="su-spec">${Object.entries(SPECIALTIES).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select>
+      <input id="su-user" placeholder="اسم المستخدم (اختياري)">
+      <input id="su-pass" type="password" placeholder="كلمة السر">
+      <label><input type="checkbox" id="su-consent" style="width:auto"> كنوافق على الشروط وحماية المعطيات (قانون 09-08)</label>
+      <button class="big" onclick="signup()">حل الحساب</button>
+      <p class="muted">أول حساب هو المدير. الحسابات الجديدة كتنتظر موافقته.</p></div>
+    <div class="card"><h2>حجز موعد أونلاين</h2><div id="booking"></div></div>
+    <p class="muted">أداة مستقلة لتسيير العيادات، ماشي جهة رسمية. البيانات الصحية حساسة: قبل البيع الواسع خاص تصريح CNDP ومراجعة قانون 09-08.</p>
+  </div></main>`;
+  loadBooking();
+}
+async function loadBooking(){
+  try{
+    const j = await api({action:"publicclinics"});
+    const el = $("#booking"); if(!el) return;
+    if(!j.clinics.length){ el.innerHTML = `<p class="muted">ما كاينة حتى عيادة مفعلة للحجز دابا.</p>`; return; }
+    el.innerHTML = `<select id="bk-clinic">${j.clinics.map(c=>`<option value="${c.id}">${esc(c.name)} — ${esc(SPECIALTIES[c.specialty]||c.specialty)}</option>`).join("")}</select>
+      <input id="bk-name" placeholder="الاسم الكامل"><input id="bk-phone" placeholder="الهاتف">
+      <div class="row"><input id="bk-date" type="date" value="${addDays(today(),1)}" onchange="loadSlots()">
+      <select id="bk-time"></select></div>
+      <button class="big" onclick="bookOnline()">طلب الحجز</button><div id="bk-msg"></div>`;
+    loadSlots();
+  }catch(e){}
+}
+async function loadSlots(){
+  const cid=$("#bk-clinic")?.value, date=$("#bk-date")?.value; if(!cid||!date) return;
+  const j = await api({action:"getslots",clinicId:+cid,date});
+  const hours=["09:00","09:30","10:00","10:30","11:00","11:30","14:00","14:30","15:00","15:30","16:00","16:30"];
+  $("#bk-time").innerHTML = hours.filter(h=>!j.busy.includes(h)).map(h=>`<option>${h}</option>`).join("") || `<option value="">ما كاين وقت خاوي</option>`;
+}
+async function bookOnline(){
+  try{
+    const j = await api({action:"onlinebooking",clinicId:+$("#bk-clinic").value,name:$("#bk-name").value,phone:$("#bk-phone").value,date:$("#bk-date").value,time:$("#bk-time").value});
+    $("#bk-msg").innerHTML = `<div class="notice">${esc(j.message)}</div>`;
+  }catch(e){ $("#bk-msg").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+async function demoLogin(){ try{ const j=await api({action:"demologin"}); token=j.token; localStorage.setItem("iyada-token",token); S=j; render(); }catch(e){ loginView(e.message); } }
+async function login(){ try{ const j=await api({action:"login",username:$("#li-user").value,password:$("#li-pass").value}); token=j.token; localStorage.setItem("iyada-token",token); S=j; render(); }catch(e){ loginView(e.message); } }
+async function signup(){
+  try{
+    const j=await api({action:"signup",displayName:$("#su-name").value,clinicName:$("#su-clinic").value,specialty:$("#su-spec").value,username:$("#su-user").value,password:$("#su-pass").value,consent:$("#su-consent").checked});
+    if(j.pending){ loginView(j.message); return; }
+    token=j.token; localStorage.setItem("iyada-token",token); S=j; render();
+  }catch(e){ loginView(e.message); }
+}
+async function logout(){ try{ await api({action:"logout"}); }catch(e){} token=""; localStorage.removeItem("iyada-token"); S=null; loginView(); }
+
+function apptItem(a, showDate){
+  const wait = a.arrivedAt ? Math.max(0,Math.round((Date.now()-a.arrivedAt)/60000)) : null;
+  return `<div class="item"><div class="row"><div>
+    <b>${esc(a.patientName)}</b> <span class="badge">${esc(a.type)}</span>
+    <span class="badge ${a.status==="pending_online"?"warn":a.status==="done"?"ok":""}">${STATUS[a.status]||a.status}</span>
+    <div class="muted">${showDate?esc(a.date)+" · ":""}${esc(a.time)}${a.chair?" · "+esc(a.chair):""}${wait!==null?" · كيتسنى منذ "+wait+" دقيقة":""} ${esc(a.phone||"")}</div></div>
+    <div class="fix row" style="flex-wrap:nowrap">
+      ${a.status==="pending_online"?`<button class="small" onclick="setStatus('${a.id}','scheduled')">أكد الحجز</button>`:""}
+      ${a.status==="scheduled"?`<button class="small" onclick="setStatus('${a.id}','arrived')">وصل</button>`:""}
+      ${a.status==="arrived"?`<button class="small" onclick="setStatus('${a.id}','in_chair')">دخل للكرسي</button>`:""}
+      ${a.status==="in_chair"?`<button class="small" onclick="setStatus('${a.id}','done')">سالا</button>`:""}
+      ${a.patientId?`<button class="small ghost" onclick="openPatient('${a.patientId}')">الملف</button>`:""}
+      ${a.phone?`<a class="btn small ghost" target="_blank" href="${wa(a.phone,"السلام "+a.patientName+"، كنذكروك بالموعد ديالك في "+S.clinic.name+" نهار "+a.date+" مع "+a.time)}">واتساب</a>`:""}
+    </div></div></div>`;
+}
+async function setStatus(id,status){
+  const a=S.appointments.find(x=>x.id===id); if(!a) return;
+  const item={...a,status};
+  if(status==="arrived") item.arrivedAt=Date.now();
+  if(status==="in_chair") item.chair=item.chair||"Salle 1";
+  try{ await act("appointment","update",item); }catch(e){ err(e); }
+}
+function viewToday(){
+  const t=today(), list=S.appointments.filter(a=>a.date===t).sort((a,b)=>a.time.localeCompare(b.time));
+  const waiting=list.filter(a=>a.status==="arrived"), chair=list.filter(a=>a.status==="in_chair");
+  const pending=S.appointments.filter(a=>a.status==="pending_online");
+  const income=S.payments.filter(p=>p.date===t).reduce((a,p)=>a+ +p.amount,0);
+  const lastMsg=[...S.messages].sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+  return `
+  <div class="card" onclick="tab='messages';render()" style="cursor:pointer"><h2>💬 Messages — الطبيب والسكرتيرة</h2>
+    <p>${lastMsg?`<b>${esc(lastMsg.fromName)}:</b> ${esc(lastMsg.body)}`:"ما كاينة حتى رسالة"}</p>
+    <button class="small">كليكي وشوف المحادثة</button></div>
+  <div class="grid">
+    <div class="stat"><b>${list.length}</b>مواعيد اليوم</div>
+    <div class="stat"><b>${waiting.length}</b>في قاعة الانتظار</div>
+    <div class="stat"><b>${chair.length}</b>في الكرسي</div>
+    <div class="stat"><b>${money(income)}</b>مداخيل اليوم</div>
+  </div>
+  ${pending.length?`<div class="card"><h2>طلبات حجز أونلاين (${pending.length})</h2>${pending.map(a=>apptItem(a,true)).join("")}</div>`:""}
+  <div class="card"><h2>قاعة الانتظار</h2>${waiting.length?waiting.map(a=>apptItem(a)).join(""):`<p class="muted">حتى واحد ما كيتسنى دابا.</p>`}</div>
+  <div class="card"><h2>مواعيد اليوم <button class="small fix" style="float:left" onclick="apptForm()">+ موعد</button></h2>
+    ${list.length?list.map(a=>apptItem(a)).join(""):`<p class="muted">ما كاين حتى موعد اليوم.</p>`}</div>`;
+}
+function viewCalendar(){
+  const days=[0,1,2,3,4,5,6].map(i=>addDays(calDate,i));
+  return `<div class="card"><h2>التقويم</h2>
+    <div class="row"><button class="ghost fix" onclick="calDate=addDays(calDate,-7);render()">الأسبوع اللي فات</button>
+    <input type="date" value="${calDate}" onchange="calDate=this.value;render()">
+    <button class="ghost fix" onclick="calDate=addDays(calDate,7);render()">الأسبوع الجاي</button>
+    <button class="fix" onclick="apptForm()">+ موعد</button></div></div>
+  ${days.map(d=>{const l=S.appointments.filter(a=>a.date===d).sort((a,b)=>a.time.localeCompare(b.time));
+    return `<div class="card"><h3>${d}${d===today()?" — اليوم":""} (${l.length})</h3>${l.length?l.map(a=>apptItem(a)).join(""):`<p class="muted">خاوي</p>`}</div>`}).join("")}`;
+}
+function apptForm(){
+  modal(`<h2>موعد جديد</h2>
+    <label>المريض</label><select id="af-patient"><option value="">— زائر / جديد —</option>
+    ${S.patients.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>
+    <input id="af-name" placeholder="الاسم إلا كان زائر"><input id="af-phone" placeholder="الهاتف">
+    <div class="row"><input id="af-date" type="date" value="${today()}"><input id="af-time" type="time" value="09:00"></div>
+    <select id="af-type">${types().map(t=>`<option>${t}</option>`).join("")}</select>
+    <div class="row"><button onclick="saveAppt()">حفظ الموعد</button><button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
+}
+async function saveAppt(){
+  const p=patient($("#af-patient").value);
+  const item={patientId:p?p.id:"",patientName:p?p.name:$("#af-name").value,phone:p?p.phone:$("#af-phone").value,
+    date:$("#af-date").value,time:$("#af-time").value,type:$("#af-type").value,status:"scheduled",chair:"",arrivedAt:null,notes:""};
+  if(!item.patientName) return alert("اختار مريض ولا كتب الاسم");
+  try{ closeModal(); await act("appointment","add",item); }catch(e){ err(e); }
+}
+function viewPatients(){
+  const q=search.trim();
+  const list=S.patients.filter(p=>!q||p.name.includes(q)||(p.phone||"").includes(q)||(p.insuranceNumber||"").includes(q));
+  return `<div class="card"><h2>المرضى (${S.patients.length}) <button class="small" style="float:left" onclick="patientForm()">+ مريض جديد</button></h2>
+    <input placeholder="قلب بالاسم ولا الهاتف ولا رقم التغطية…" value="${esc(search)}" oninput="search=this.value;render(true)">
+    ${list.map(p=>`<div class="item" onclick="openPatient('${p.id}')" style="cursor:pointer"><b>${esc(p.name)}</b>
+      <span class="badge">${esc(p.insurer||"")}</span>${p.allergies?`<span class="badge warn">حساسية: ${esc(p.allergies)}</span>`:""}
+      <div class="muted">${esc(p.phone||"")} · المتبقي: ${money(remaining(p.id))}</div></div>`).join("")||`<p class="muted">ما لقينا حتى مريض.</p>`}</div>`;
+}
+function patientForm(prefill){
+  const p=prefill||{};
+  modal(`<h2>مريض جديد</h2>
+    <div class="notice"><b>صوّرها وخلي التطبيق يقراها ويعمّر بوحدو</b><br>
+    بطاقة CNSS/CNOPS ولا بطاقة تعريف ولا ورقة علاج:
+    <input type="file" accept="image/*" onchange="ocrPaper(this)">
+    <div id="ocr-msg" class="muted"></div></div>
+    <label>الاسم الكامل</label><input id="pf-name" value="${esc(p.name||"")}">
+    <label>الهاتف</label><input id="pf-phone" value="${esc(p.phone||"")}">
+    <div class="row"><div><label>التغطية</label><select id="pf-insurer">
+      ${["CNSS","CNOPS","Assurance privée","بدون تغطية"].map(x=>`<option ${p.insurer===x?"selected":""}>${x}</option>`).join("")}</select></div>
+    <div><label>رقم التغطية</label><input id="pf-insnum" value="${esc(p.insuranceNumber||"")}"></div></div>
+    <div class="row"><div><label>تاريخ الولادة</label><input id="pf-birth" type="date" value="${esc(p.birthDate||"")}"></div>
+    <div><label>رقم البطاقة الوطنية</label><input id="pf-cin" value="${esc(p.cin||"")}"></div></div>
+    <label>الحساسية</label><input id="pf-allergies" value="${esc(p.allergies||"")}">
+    <label>العائلة</label><select id="pf-family"><option value="">— بلا عائلة —</option>
+      ${S.families.map(f=>`<option value="${f.id}" ${p.familyId===f.id?"selected":""}>${esc(f.name)}</option>`).join("")}</select>
+    <label>ملاحظات</label><textarea id="pf-notes">${esc(p.notes||"")}</textarea>
+    <div class="row"><button onclick="savePatient('${p.id||""}')">حفظ المريض</button><button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
+}
+async function savePatient(id){
+  const item={id:id||undefined,name:$("#pf-name").value,phone:$("#pf-phone").value,insurer:$("#pf-insurer").value,
+    insuranceNumber:$("#pf-insnum").value,birthDate:$("#pf-birth").value,cin:$("#pf-cin").value,
+    allergies:$("#pf-allergies").value,familyId:$("#pf-family").value,notes:$("#pf-notes").value,
+    teeth:(patient(id)||{}).teeth||{}};
+  if(!item.name.trim()) return alert("الاسم ضروري");
+  try{ closeModal(); await act("patient",id?"update":"add",item); if(id) openPatient(id); }catch(e){ err(e); }
+}
+
+function docFigure(d){
+  return `<figure><img src="${d.url}" alt="${esc(d.title)}" onclick="viewDoc('${d.id}')">
+    <figcaption>${esc(d.title)}<br><span class="muted">${esc((patient(d.patientId)||{}).name||"")}</span></figcaption></figure>`;
+}
+function viewDoc(id){
+  const docs=S.documents.filter(d=>docFilter==="all"||d.kind===docFilter);
+  const i=docs.findIndex(d=>d.id===id), d=docs[i]||S.documents.find(x=>x.id===id); if(!d) return;
+  window._docList=docs.map(x=>x.id); window._docIdx=Math.max(0,i);
+  modal(`<h2>${esc(d.title)}</h2><p class="muted">${esc((patient(d.patientId)||{}).name||"")} · ${esc(String(d.createdAt||"").slice(0,10))}</p>
+    <img src="${d.url}" style="width:100%;border-radius:14px;background:#10222b" id="doc-img">
+    <div class="row" style="margin-top:10px">
+      <button class="ghost" onclick="navDoc(-1)">السابق</button>
+      <button class="ghost" onclick="zoomDoc()">تكبير</button>
+      <button class="ghost" onclick="navDoc(1)">التالي</button>
+      <button onclick="closeModal()">سد</button></div>`);
+}
+function navDoc(step){
+  const list=window._docList||[]; if(!list.length) return;
+  window._docIdx=(window._docIdx+step+list.length)%list.length;
+  viewDoc(list[window._docIdx]);
+}
+function zoomDoc(){ const img=$("#doc-img"); img.style.transform=img.style.transform?"":"scale(1.8)"; img.style.transition="transform .2s"; }
+function openPatient(id){
+  const p=patient(id); if(!p) return;
+  const docs=S.documents.filter(d=>d.patientId===id);
+  const radios=docs.filter(d=>d.kind==="radio"), other=docs.filter(d=>d.kind!=="radio");
+  const works=S.works.filter(w=>w.patientId===id), pays=S.payments.filter(x=>x.patientId===id);
+  const appts=S.appointments.filter(a=>a.patientId===id).sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
+  const isDental=S.clinic.specialty==="dentaire";
+  const teethNums=[...Array(16)].map((_,i)=>18-i).concat([...Array(16)].map((_,i)=>31+i));
+  modal(`<h2>${esc(p.name)}</h2>
+    <p><span class="badge">${esc(p.insurer||"")}</span> <span class="badge">${esc(p.insuranceNumber||"")}</span>
+    ${p.allergies?`<span class="badge warn">حساسية: ${esc(p.allergies)}</span>`:""}</p>
+    <p class="muted">الهاتف: ${esc(p.phone||"—")} · الولادة: ${esc(p.birthDate||"—")} · CIN: ${esc(p.cin||"—")}<br>${esc(p.notes||"")}</p>
+    <div class="row">
+      <button class="small ghost" onclick="patientForm(S.patients.find(x=>x.id==='${id}'))">عدّل</button>
+      ${p.phone?`<a class="btn small ghost" target="_blank" href="${wa(p.phone,"السلام "+p.name)}">واتساب</a>`:""}
+      <button class="small ghost" onclick="apptForm()">+ موعد</button>
+      <button class="small danger" onclick="if(confirm('تحذف المريض؟')){closeModal();act('patient','delete',{id:'${id}'})}">حذف</button>
+    </div>
+    <h3>الوثائق الجاهزة للطباعة A4</h3>
+    <div class="row">${["CNSS","CNOPS","Ordonnance","Devis","Facture"].map(k=>`<button class="small ghost" onclick="printForm('${k}','${id}')">${k}</button>`).join("")}</div>
+    <p class="muted">نماذج مساعدة كتعمر من ملف المريض، ماشي وثائق رسمية.</p>
+    ${isDental?`<h3>مخطط الأسنان</h3><div class="teeth">${teethNums.map(n=>`<button class="${(p.teeth||{})[n]||""}" onclick="cycleTooth('${id}',${n})">${n}</button>`).join("")}</div>
+    <p class="muted">ضغط على السن: معالج ← تاج ← مفقود ← خاوي</p>`:""}
+    <h3>Radios (${radios.length})</h3>
+    ${radios.length?`<div class="docgrid">${radios.map(docFigure).join("")}</div>`:`<p class="muted">ما كاين حتى راديو.</p>`}
+    <h3>الوثائق والتحاليل (${other.length})</h3>
+    ${other.length?`<div class="docgrid">${other.map(docFigure).join("")}</div>`:`<p class="muted">ما كاينة حتى وثيقة.</p>`}
+    <label>زيد راديو / وثيقة / تحاليل لملف المريض</label>
+    <div class="row"><select id="up-kind"><option value="radio">Radio</option><option value="document">وثيقة</option><option value="lab">تحاليل</option></select>
+    <input type="file" accept="image/*,.pdf" onchange="uploadDoc(this,'${id}')"></div>
+    <h3>الأعمال والدفعات — المتبقي: ${money(remaining(id))}</h3>
+    ${works.map(w=>`<div class="item"><b>${esc(w.title)}</b> <span class="badge">${esc(w.status)}</span>
+      <div class="muted">${esc(w.date)} · ${money(w.amountTotal)} · ${esc(w.detail||"")}</div></div>`).join("")||`<p class="muted">ما كاين حتى عمل.</p>`}
+    ${pays.map(x=>`<div class="item">دفعة ${money(x.amount)} <span class="muted">${esc(x.date)} · ${esc(x.method)} · ${esc(x.note||"")}</span></div>`).join("")}
+    <div class="row"><button class="small" onclick="workForm('${id}')">+ عمل</button>
+    <button class="small ghost" onclick="payForm('${id}')">+ دفعة</button></div>
+    <h3>المواعيد</h3>${appts.slice(0,8).map(a=>apptItem(a,true)).join("")||`<p class="muted">ما كاين حتى موعد.</p>`}
+    <button class="big ghost" onclick="closeModal()">سد الملف</button>`);
+}
+async function cycleTooth(pid,n){
+  const p=patient(pid); const teeth={...(p.teeth||{})};
+  const order=["","treated","crown","missing"];
+  teeth[n]=order[(order.indexOf(teeth[n]||"")+1)%4]; if(!teeth[n]) delete teeth[n];
+  try{ await act("patient","update",{...p,teeth}); openPatient(pid); }catch(e){ err(e); }
+}
+function workForm(pid){
+  modal(`<h2>عمل جديد</h2><select id="wf-title">${types().map(t=>`<option>${t}</option>`).join("")}</select>
+  <input id="wf-amount" type="number" placeholder="الثمن بالدرهم"><input id="wf-detail" placeholder="تفاصيل">
+  <div class="row"><button onclick="saveWork('${pid}')">حفظ</button><button class="ghost" onclick="openPatient('${pid}')">رجع</button></div>`);
+}
+async function saveWork(pid){
+  try{ await act("work","add",{patientId:pid,title:$("#wf-title").value,amountTotal:+$("#wf-amount").value||0,detail:$("#wf-detail").value,date:today(),status:"en_cours"}); openPatient(pid); }catch(e){ err(e); }
+}
+function payForm(pid){
+  modal(`<h2>دفعة جديدة</h2><input id="pay-amount" type="number" placeholder="المبلغ بالدرهم">
+  <select id="pay-method"><option>Espèces</option><option>Carte</option><option>Virement</option><option>Chèque</option></select>
+  <input id="pay-note" placeholder="ملاحظة">
+  <div class="row"><button onclick="savePay('${pid}')">حفظ</button><button class="ghost" onclick="openPatient('${pid}')">رجع</button></div>`);
+}
+async function savePay(pid){
+  try{ await act("payment","add",{patientId:pid,workId:"",familyId:"",amount:+$("#pay-amount").value||0,method:$("#pay-method").value,note:$("#pay-note").value,date:today()}); openPatient(pid); }catch(e){ err(e); }
+}
+function fileToDataUrl(file,max=1100){
+  return new Promise((res,rej)=>{
+    if(!file.type.startsWith("image/")){ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); return; }
+    const img=new Image(); img.onload=()=>{
+      const scale=Math.min(1,max/Math.max(img.width,img.height));
+      const c=document.createElement("canvas"); c.width=img.width*scale; c.height=img.height*scale;
+      c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+      res(c.toDataURL("image/jpeg",0.82));
+    }; img.onerror=rej; img.src=URL.createObjectURL(file);
+  });
+}
+async function uploadDoc(input,pid){
+  const f=input.files[0]; if(!f) return;
+  try{
+    const url=await fileToDataUrl(f);
+    if(url.length>2500000) return alert("الملف كبير بزاف، صغر الصورة");
+    await act("document","add",{patientId:pid,kind:$("#up-kind").value,title:f.name,url,createdAt:new Date().toISOString()});
+    openPatient(pid);
+  }catch(e){ err(e); }
+}
+function printForm(kind,pid){
+  const p=patient(pid), c=S.clinic;
+  const w=window.open("","_blank");
+  w.document.write(`<!doctype html><html lang="fr" dir="ltr"><head><meta charset="utf-8"><title>${kind}</title>
+  <style>body{font-family:Arial;padding:40px;color:#17323a}h1{color:#0a5c66;border-bottom:3px solid #0e7c86;padding-bottom:10px}
+  table{width:100%;border-collapse:collapse;margin:20px 0}td{border:1px solid #bcd4d9;padding:10px}
+  .sig{margin-top:70px;display:flex;justify-content:space-between}</style></head><body>
+  <h1>${esc(c.name)}</h1><p>${esc(c.doctorName||"")} — ${esc(SPECIALTIES[c.specialty]||"")}<br>${esc(c.address||"")} ${esc(c.phone||"")}</p>
+  <h2>${kind==="CNSS"?"Feuille de soins CNSS":kind==="CNOPS"?"Feuille de soins CNOPS":kind}</h2>
+  <table><tr><td>Patient</td><td><b>${esc(p.name.replace(/^مثال — /,""))}</b></td></tr>
+  <tr><td>Téléphone</td><td>${esc(p.phone||"")}</td></tr>
+  <tr><td>Couverture</td><td>${esc(p.insurer||"")} — ${esc(p.insuranceNumber||"")}</td></tr>
+  <tr><td>CIN</td><td>${esc(p.cin||"")}</td></tr>
+  <tr><td>Date de naissance</td><td>${esc(p.birthDate||"")}</td></tr>
+  <tr><td>Date</td><td>${today()}</td></tr>
+  <tr><td>Acte / Détail</td><td style="height:90px"></td></tr>
+  <tr><td>Montant</td><td></td></tr></table>
+  <p><i>Modèle d'aide au remplissage — document non officiel, à compléter et signer par le praticien.</i></p>
+  <div class="sig"><span>Signature du patient</span><span>Cachet et signature du praticien</span></div>
+  <script>window.print()<\/script></body></html>`);
+  w.document.close();
+}
+async function ocrPaper(input){
+  const f=input.files[0]; if(!f) return;
+  const msg=$("#ocr-msg"); msg.textContent="كنقرا الورقة…";
+  try{
+    if(!window.Tesseract){
+      await new Promise((res,rej)=>{ const s=document.createElement("script");
+        s.src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"; s.onload=res; s.onerror=rej; document.head.appendChild(s); });
+    }
+    const url=await fileToDataUrl(f,1600);
+    const {data}=await Tesseract.recognize(url,"fra+ara");
+    const text=data.text||"";
+    const phone=(text.match(/(?:\+212|0)[6-7](?:[\s.-]?\d{2}){4}/)||[])[0];
+    const cin=(text.match(/\b[A-Z]{1,2}\d{5,6}\b/)||[])[0];
+    const ins=(text.match(/\b\d{9}\b/)||[])[0];
+    const birth=(text.match(/\b(19|20)\d{2}[-/]\d{2}[-/]\d{2}\b/)||[])[0];
+    if(phone) $("#pf-phone").value=phone.replace(/[\s.-]/g,"");
+    if(cin) $("#pf-cin").value=cin;
+    if(ins) $("#pf-insnum").value=ins;
+    if(birth) $("#pf-birth").value=birth.replace(/\//g,"-");
+    if(/CNOPS/i.test(text)) $("#pf-insurer").value="CNOPS";
+    else if(/CNSS/i.test(text)) $("#pf-insurer").value="CNSS";
+    const nameLine=text.split("\n").map(x=>x.trim()).filter(x=>/^[A-Za-zÀ-ÿ' -]{5,40}$/.test(x)&&x.split(" ").length>=2)[0];
+    if(nameLine && !$("#pf-name").value) $("#pf-name").value=nameLine;
+    msg.innerHTML="قرينا الورقة واقترحنا المعلومات لتحت — <b>راجع وصحح قبل ما تحفظ</b>.";
+  }catch(e){
+    msg.textContent="ما قدرناش نقراو الورقة (صورة ضعيفة ولا خط يد). عمر المعلومات بيدك.";
+  }
+}
+function viewMessages(){
+  const msgs=[...S.messages].sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
+  const myRole=S.account.role==="reception"?"reception":"doctor";
+  return `<div class="card"><h2>💬 Messages — الطبيب والسكرتيرة</h2>
+    <div class="chatbox">${msgs.map(m=>`<div class="bubble ${m.role===myRole?"me":"them"}">
+      <b>${esc(m.fromName)}</b><br>${esc(m.body)}
+      <div class="muted" style="color:inherit;opacity:.75">${esc(String(m.createdAt||"").slice(11,16))} · ${m.isRead?"تقرات ✓ — محفوظة هنا":"جديدة"}
+      ${!m.isRead&&m.role!==myRole?`<button class="small" onclick="readMsg('${m.id}')">OK</button>`:""}</div></div>`).join("")||`<p class="muted">ما كاينة حتى رسالة.</p>`}</div>
+    <div class="row"><input id="msg-body" placeholder="كتب رسالة…" onkeydown="if(event.key==='Enter')sendMsg()">
+    <button class="fix" onclick="sendMsg()">صيفط</button></div></div>`;
+}
+async function sendMsg(){
+  const body=$("#msg-body").value.trim(); if(!body) return;
+  const role=S.account.role==="reception"?"reception":"doctor";
+  try{ await act("message","add",{fromName:S.account.displayName,role,body,createdAt:new Date().toISOString(),isRead:false}); }catch(e){ err(e); }
+}
+async function readMsg(id){
+  const m=S.messages.find(x=>x.id===id);
+  try{ await act("message","update",{...m,isRead:true}); }catch(e){ err(e); }
+}
+
+function viewMore(){
+  const docs=S.documents.filter(d=>docFilter==="all"||d.kind===docFilter);
+  const late=S.labOrders.filter(l=>!l.returnedDate&&l.expectedDate<today());
+  const months=[...Array(6)].map((_,i)=>{ const d=new Date(); d.setMonth(d.getMonth()-(5-i)); return d.toISOString().slice(0,7); });
+  const income=m=>S.payments.filter(p=>String(p.date).startsWith(m)).reduce((a,p)=>a+ +p.amount,0);
+  const expense=m=>S.expenses.filter(p=>String(p.date).startsWith(m)).reduce((a,p)=>a+ +p.amount,0);
+  const max=Math.max(1,...months.map(income));
+  const tomorrow=S.appointments.filter(a=>a.date===addDays(today(),1)&&a.status==="scheduled");
+  return `
+  <div class="card"><h2>الوثائق والراديوات (${S.documents.length})</h2>
+    <div class="row">${[["all","الكل"],["radio","Radios"],["document","وثائق"],["lab","تحاليل"]].map(([k,v])=>
+      `<button class="small ${docFilter===k?"":"ghost"}" onclick="docFilter='${k}';render()">${v}</button>`).join("")}</div>
+    <div class="docgrid" style="margin-top:10px">${docs.map(docFigure).join("")||`<p class="muted">خاوي</p>`}</div></div>
+  <div class="card"><h2>تذكيرات واتساب — مواعيد غدا (${tomorrow.length})</h2>
+    ${tomorrow.map(a=>`<div class="item"><b>${esc(a.patientName)}</b> <span class="muted">${esc(a.time)} · ${esc(a.type)}</span>
+      ${a.phone?`<a class="btn small ghost" style="float:left" target="_blank" href="${wa(a.phone,"السلام "+a.patientName+"، كنذكروك بالموعد ديالك غدا في "+S.clinic.name+" مع "+a.time+". مرحبا بيك")}">صيفط تذكير</a>`:""}</div>`).join("")||`<p class="muted">ما كاين حتى موعد غدا.</p>`}
+    <p class="muted">التذكير كيتصيفط بيدك من واتساب، بلا خدمة مدفوعة.</p></div>
+  <div class="card"><h2>العائلات <button class="small" style="float:left" onclick="familyForm()">+ عائلة</button></h2>
+    ${S.families.map(f=>{const adv=S.payments.filter(p=>p.familyId===f.id).reduce((a,p)=>a+ +p.amount,0);
+      const members=S.patients.filter(p=>p.familyId===f.id);
+      return `<div class="item"><b>${esc(f.name)}</b><div class="muted">${members.map(m=>esc(m.name)).join("، ")||"حتى عضو"} · Avance: ${money(adv)}</div></div>`}).join("")||`<p class="muted">ما كاينة حتى عائلة.</p>`}</div>
+  <div class="card"><h2>المختبر / الشركاء ${late.length?`<span class="badge warn">${late.length} متأخر</span>`:""}
+    <button class="small" style="float:left" onclick="labForm()">+ طلب</button></h2>
+    ${S.labOrders.map(l=>`<div class="item"><b>${esc(l.title)}</b> <span class="badge ${!l.returnedDate&&l.expectedDate<today()?"warn":l.returnedDate?"ok":""}">${l.returnedDate?"رجع "+esc(l.returnedDate):"كينتظر — "+esc(l.expectedDate)}</span>
+      <div class="muted">${esc(l.patientName||"")} · ${esc(l.partner||"")} · خرج ${esc(l.sentDate)} · ${money(l.cost)}</div>
+      ${!l.returnedDate?`<button class="small ghost" onclick="labReturn('${l.id}')">تسجل الرجوع اليوم</button>`:""}</div>`).join("")||`<p class="muted">ما كاين حتى طلب.</p>`}</div>
+  <div class="card"><h2>الإحصائيات — 6 أشهر</h2>
+    <div class="grid"><div class="stat"><b>${money(months.reduce((a,m)=>a+income(m),0))}</b>المداخيل</div>
+    <div class="stat"><b>${money(months.reduce((a,m)=>a+expense(m),0))}</b>المصاريف</div>
+    <div class="stat"><b>${money(months.reduce((a,m)=>a+income(m)-expense(m),0))}</b>الربح الصافي</div>
+    <div class="stat"><b>${S.patients.length}</b>المرضى</div></div>
+    <div class="bar" style="margin:18px 0 26px">${months.map(m=>`<div style="height:${Math.max(4,income(m)/max*120)}px"><span>${m.slice(5)}</span></div>`).join("")}</div>
+    <button class="small ghost" onclick="expenseForm()">+ مصروف</button>
+    ${S.expenses.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,6).map(e=>`<div class="item">${esc(e.title)} <span class="muted">${esc(e.date)} · ${esc(e.category)}</span> <b style="float:left">${money(e.amount)}</b></div>`).join("")}</div>
+  ${S.pending&&S.pending.length?`<div class="card"><h2>طلبات حسابات كتنتظر الموافقة</h2>
+    ${S.pending.map(p=>`<div class="item"><b>${esc(p.clinic_name)}</b> <span class="muted">${esc(p.display_name)} · ${esc(SPECIALTIES[p.specialty]||p.specialty)}</span>
+    <div class="row"><button class="small" onclick="approve(${p.id},true)">وافق</button>
+    <button class="small danger" onclick="approve(${p.id},false)">رفض</button></div></div>`).join("")}</div>`:""}
+  <div class="card"><h2>الفريق</h2>
+    ${S.team.map(m=>`<div class="item"><b>${esc(m.display_name)}</b> <span class="badge">${esc(m.role)}</span> <span class="muted">${esc(m.username)}</span>
+    ${S.account.role==="admin"&&m.id!==S.account.id?`<button class="small danger" style="float:left" onclick="if(confirm('تحذف هاد العضو ويتقطع وصولو؟'))teamRemove(${m.id})">حذف</button>`:""}</div>`).join("")}
+    ${S.account.role==="admin"?`<button class="small ghost" onclick="teamForm()">+ عضو فريق</button>`:""}</div>
+  <div class="card"><h2>الإعدادات</h2>
+    <label>اسم العيادة</label><input id="st-name" value="${esc(S.clinic.name)}">
+    <label>التخصص</label><select id="st-spec">${Object.entries(SPECIALTIES).map(([k,v])=>`<option value="${k}" ${S.clinic.specialty===k?"selected":""}>${v}</option>`).join("")}</select>
+    <label>اسم الطبيب(ة)</label><input id="st-doctor" value="${esc(S.clinic.doctorName||"")}">
+    <label>الهاتف</label><input id="st-phone" value="${esc(S.clinic.phone||"")}">
+    <label>العنوان</label><input id="st-address" value="${esc(S.clinic.address||"")}">
+    <label>رابط تقييم Google</label><input id="st-google" value="${esc(S.clinic.googleReviewUrl||"")}">
+    ${S.account.role==="admin"?`<button onclick="saveSettings()">حفظ الإعدادات</button>`:`<p class="muted">الإعدادات غير للمدير.</p>`}
+    <hr>
+    <div class="row"><button class="ghost" onclick="if(confirm('تحذف بيانات المثال؟'))act('patient','clearDemo',{})">حذف الأمثلة</button>
+    <button class="ghost" onclick="act('patient','restoreDemo',{})">رجع الأمثلة</button></div>
+    <p class="muted">بيانات صحية حساسة: كل عيادة كتشوف غير بياناتها. قبل البيع الواسع خاص CNDP وقانون 09-08.</p>
+    <button class="danger big" onclick="logout()">تسجيل الخروج</button></div>`;
+}
+function familyForm(){
+  modal(`<h2>عائلة جديدة</h2><input id="ff-name" placeholder="اسم العائلة"><input id="ff-phone" placeholder="الهاتف">
+  <div class="row"><button onclick="act('family','add',{name:document.getElementById('ff-name').value,phone:document.getElementById('ff-phone').value}).then(closeModal)">حفظ</button>
+  <button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
+}
+function labForm(){
+  modal(`<h2>طلب مختبر</h2><select id="lf-patient">${S.patients.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>
+  <input id="lf-title" placeholder="شنو تصيفط؟ Prothèse, couronne…"><input id="lf-partner" placeholder="المختبر / الشريك">
+  <input id="lf-cost" type="number" placeholder="الثمن"><label>تاريخ الرجوع المنتظر</label><input id="lf-exp" type="date" value="${addDays(today(),4)}">
+  <div class="row"><button onclick="saveLab()">حفظ</button><button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
+}
+async function saveLab(){
+  const p=patient($("#lf-patient").value);
+  try{ closeModal(); await act("lab","add",{patientId:p.id,patientName:p.name,title:$("#lf-title").value,partner:$("#lf-partner").value,cost:+$("#lf-cost").value||0,sentDate:today(),expectedDate:$("#lf-exp").value,returnedDate:""}); }catch(e){ err(e); }
+}
+async function labReturn(id){
+  const l=S.labOrders.find(x=>x.id===id);
+  try{ await act("lab","update",{...l,returnedDate:today()}); }catch(e){ err(e); }
+}
+function expenseForm(){
+  modal(`<h2>مصروف جديد</h2><input id="ef-title" placeholder="العنوان">
+  <select id="ef-cat"><option>Loyer</option><option>Salaires</option><option>Matériel</option><option>Autre</option></select>
+  <input id="ef-amount" type="number" placeholder="المبلغ">
+  <div class="row"><button onclick="act('expense','add',{title:document.getElementById('ef-title').value,category:document.getElementById('ef-cat').value,amount:+document.getElementById('ef-amount').value||0,date:today()}).then(closeModal).catch(err)">حفظ</button>
+  <button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
+}
+function teamForm(){
+  modal(`<h2>عضو فريق جديد</h2><input id="tf-name" placeholder="الاسم"><input id="tf-user" placeholder="اسم المستخدم">
+  <input id="tf-pass" placeholder="كلمة السر"><select id="tf-role"><option value="reception">استقبال / سكرتيرة</option>
+  <option value="doctor">طبيب(ة)</option><option value="assistant">مساعد</option><option value="admin">مدير</option></select>
+  <div class="row"><button onclick="teamAdd()">زيد العضو</button><button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
+}
+async function teamAdd(){
+  try{ S=await api({action:"teamadd",displayName:$("#tf-name").value,username:$("#tf-user").value,password:$("#tf-pass").value,role:$("#tf-role").value}); closeModal(); render(); }catch(e){ err(e); }
+}
+async function teamRemove(id){
+  try{ S=await api({action:"teamremove",accountId:id}); render(); }catch(e){ err(e); }
+}
+async function approve(id,ok){
+  try{ S=await api({action:"approve",accountId:id,approve:ok}); render(); }catch(e){ err(e); }
+}
+async function saveSettings(){
+  try{ S=await api({action:"settings",name:$("#st-name").value,specialty:$("#st-spec").value,doctorName:$("#st-doctor").value,phone:$("#st-phone").value,address:$("#st-address").value,googleReviewUrl:$("#st-google").value}); render(); alert("تحفظات الإعدادات"); }catch(e){ err(e); }
+}
+function render(keepFocus){
+  if(!S){ loginView(); return; }
+  const unread=S.messages.filter(m=>!m.isRead&&m.role!==(S.account.role==="reception"?"reception":"doctor")).length;
+  const views={today:viewToday,calendar:viewCalendar,patients:viewPatients,messages:viewMessages,more:viewMore};
+  $("#app").innerHTML = `
+  <header><img src="icon-192.png" alt="">
+    <div><h1>دليل العيادة</h1><small>${esc(S.clinic.name)} · ${esc(SPECIALTIES[S.clinic.specialty]||"")} · ${esc(S.account.displayName)}</small></div>
+    <div class="sp"></div>
+    <button class="ghost small" onclick="tab='messages';render()">Messages${unread?" ("+unread+")":""}</button>
+  </header>
+  <main>${views[tab]()}</main>
+  <nav>${[["today","اليوم"],["calendar","التقويم"],["patients","المرضى"],["messages","Messages"],["more","المزيد"]].map(([k,v])=>
+    `<button class="${tab===k?"on":""}" onclick="tab='${k}';render()">${v}${k==="messages"&&unread?`<span class="dot">${unread}</span>`:""}</button>`).join("")}</nav>`;
+  if(keepFocus){ const inp=document.querySelector("main input"); if(inp){ inp.focus(); inp.setSelectionRange(inp.value.length,inp.value.length); } }
+}
+(async()=>{
+  if(token){
+    try{ S=await api({action:"getstate"}); render(); return; }
+    catch(e){ token=""; localStorage.removeItem("iyada-token"); }
+  }
+  loginView();
+})();

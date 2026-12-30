@@ -1,0 +1,46 @@
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;background:#eef6f7;color:#17323a;padding-bottom:86px}
+header{position:sticky;top:0;z-index:20;background:linear-gradient(135deg,#0e7c86,#0a5c66);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:12px}
+header img{width:46px;height:46px;border-radius:12px;object-fit:cover}
+header h1{font-size:20px;margin:0}header small{opacity:.9}
+header .sp{flex:1}
+main{max-width:900px;margin:0 auto;padding:14px}
+.card{background:#fff;border:1px solid #d7e6e9;border-radius:16px;padding:14px;margin:0 0 12px;box-shadow:0 1px 4px rgba(10,60,70,.06)}
+.card h2{margin:0 0 10px;font-size:17px}.card h3{margin:8px 0}
+button,.btn{background:#0e7c86;color:#fff;border:0;border-radius:12px;padding:11px 16px;font-size:15px;cursor:pointer;text-decoration:none;display:inline-block}
+button.ghost,.btn.ghost{background:#e2f0f2;color:#0a5c66}
+button.danger{background:#c0392b}button.small{padding:7px 11px;font-size:13px;border-radius:9px}
+input,select,textarea{width:100%;padding:11px;border:1px solid #bcd4d9;border-radius:11px;font-size:15px;margin:4px 0 10px;background:#fff}
+label{font-size:13px;color:#4a6a72}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1}.row .fix{flex:0 0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.stat{background:#f2fafb;border-radius:14px;padding:12px;text-align:center}.stat b{font-size:22px;color:#0a5c66;display:block}
+.badge{display:inline-block;background:#e2f0f2;color:#0a5c66;border-radius:20px;padding:2px 10px;font-size:12px;margin:2px}
+.badge.warn{background:#fdecea;color:#a33}.badge.ok{background:#e6f6ec;color:#177245}
+.item{border-bottom:1px solid #e6eff1;padding:10px 0}.item:last-child{border-bottom:0}
+.muted{color:#6b878f;font-size:13px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #d7e6e9;display:flex;z-index:30;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;color:#4a6a72;border-radius:0;padding:10px 2px;font-size:13px;position:relative}
+nav button.on{color:#0e7c86;font-weight:700}
+nav .dot{position:absolute;top:6px;inset-inline-end:calc(50% - 22px);background:#c0392b;color:#fff;border-radius:50%;width:18px;height:18px;font-size:11px;line-height:18px}
+#modal:empty{display:none}
+.overlay{position:fixed;inset:0;background:rgba(10,40,48,.55);z-index:50;overflow:auto;padding:14px}
+.sheet{background:#fff;border-radius:18px;max-width:760px;margin:20px auto;padding:18px}
+.bubble{max-width:78%;padding:10px 13px;border-radius:16px;margin:6px 0;clear:both}
+.bubble.me{background:#0e7c86;color:#fff;float:left;border-bottom-left-radius:4px}
+.bubble.them{background:#e8f2f4;float:right;border-bottom-right-radius:4px}
+.chatbox{overflow:hidden;padding-bottom:8px}
+.docgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.docgrid figure{margin:0}.docgrid img{width:100%;height:130px;object-fit:cover;border-radius:12px;border:1px solid #d7e6e9;cursor:pointer;background:#10222b}
+.docgrid figcaption{font-size:12px;margin-top:4px}
+.teeth{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;direction:ltr}
+.teeth button{background:#eef6f7;color:#17323a;padding:9px 0;font-size:12px}
+.teeth button.treated{background:#0e7c86;color:#fff}.teeth button.missing{background:#555;color:#fff}.teeth button.crown{background:#d9a441;color:#fff}
+.bar{display:flex;align-items:flex-end;gap:8px;height:130px;direction:ltr}
+.bar div{flex:1;background:#0e7c86;border-radius:8px 8px 0 0;min-height:4px;position:relative}
+.bar span{position:absolute;bottom:-20px;left:0;right:0;text-align:center;font-size:11px;color:#6b878f}
+.login{max-width:460px;margin:24px auto;text-align:center}
+.login img.hero{width:150px;height:150px;border-radius:28px;object-fit:cover}
+.big{width:100%;padding:16px;font-size:18px;margin:8px 0}
+.err{background:#fdecea;color:#a33;padding:10px;border-radius:11px;margin:8px 0}
+.notice{background:#fff8e6;border:1px solid #f0dc9a;padding:10px;border-radius:11px;font-size:13px;margin:8px 0}
+@media print{body>*{display:none}}
