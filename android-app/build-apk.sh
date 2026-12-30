@@ -27,7 +27,7 @@ mkdir -p build/dex
 "$BT/aapt2" link -o build/base.apk -I "$ANDROID_JAR" \
   --manifest AndroidManifest.xml \
   --min-sdk-version 24 --target-sdk-version 34 \
-  --version-code 2 --version-name 1.1 \
+  --version-code 3 --version-name 1.2 \
   build/res.zip
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR" -d build/classes \
   $(find src -name "*.java")
