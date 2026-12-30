@@ -37,7 +37,7 @@ const noShows=pid=>(S.appointments||[]).filter(a=>a.patientId===pid&&a.status===
 
 function loginView(msg){
   $("#app").innerHTML = `<main><div class="login">
-    <img class="hero" src="icon-512.png?v=1.3" alt="دليل العيادة — براند البارون">
+    <img class="hero" src="icon-512.png?v=1.6" alt="دليل العيادة — براند البارون">
     <h1>دليل العيادة</h1>
     <p class="muted">المواعيد، قاعة الانتظار، ملفات المرضى، الراديوات، وثائق CNSS وCNOPS، الحجز أونلاين والإحصائيات — كلشي في بلاصة وحدة، لأي عيادة.</p>
     ${msg?`<div class="err">${esc(msg)}</div>`:""}
@@ -625,7 +625,7 @@ function render(keepFocus){
   const unread=S.messages.filter(m=>!m.isRead&&m.role!==(S.account.role==="reception"?"reception":"doctor")).length;
   const views={today:viewToday,calendar:viewCalendar,patients:viewPatients,messages:viewMessages,more:viewMore};
   $("#app").innerHTML = `
-  <header><img src="icon-192.png?v=1.3" alt="">
+  <header><img src="icon-192.png?v=1.6" alt="">
     <div><h1>دليل العيادة</h1><small>${esc(S.clinic.name)} · ${esc(SPECIALTIES[S.clinic.specialty]||"")} · ${esc(S.account.displayName)}</small></div>
     <div class="sp"></div>
     <button class="ghost small" onclick="tab='messages';render()">Messages${unread?" ("+unread+")":""}</button>
