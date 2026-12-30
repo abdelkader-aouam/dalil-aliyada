@@ -29,6 +29,11 @@ function wa(phone,text){ const n=String(phone||"").replace(/\D/g,"").replace(/^0
 function modal(html){ $("#modal").innerHTML = `<div class="overlay" onclick="if(event.target===this)closeModal()"><div class="sheet">${html}</div></div>`; }
 function closeModal(){ $("#modal").innerHTML=""; }
 function err(e){ alert(e.message||e); }
+const canClinical=()=>["admin","doctor","assistant"].includes(S.account.role);
+const canFinance=()=>["admin","doctor","reception"].includes(S.account.role);
+const ageOf=p=>{ if(!p.birthDate) return ""; const d=new Date(p.birthDate),n=new Date(); let a=n.getFullYear()-d.getFullYear(); if(n<new Date(n.getFullYear(),d.getMonth(),d.getDate()))a--; return a+" سنة"; };
+const medicalAlerts=p=>[p.allergies?"حساسية: "+p.allergies:"",p.chronic?"مرض مزمن: "+p.chronic:"",p.medications?"أدوية: "+p.medications:"",p.pregnant?"حامل":""].filter(Boolean);
+const noShows=pid=>(S.appointments||[]).filter(a=>a.patientId===pid&&a.status==="no_show").length;
 
 function loginView(msg){
   $("#app").innerHTML = `<main><div class="login">
@@ -37,7 +42,9 @@ function loginView(msg){
     <p class="muted">المواعيد، قاعة الانتظار، ملفات المرضى، الراديوات، وثائق CNSS وCNOPS، الحجز أونلاين والإحصائيات — كلشي في بلاصة وحدة، لأي عيادة.</p>
     ${msg?`<div class="err">${esc(msg)}</div>`:""}
     <div class="card"><h2>ما عندكش عيادة؟ دخل للتجربة نيشان</h2>
-      <button class="big" onclick="demoLogin()">دخل للتجربة بلا كلمة سر</button>
+      <button class="big" onclick="demoLogin('doctor')">دخل للتجربة بلا كلمة سر — طبيب</button>
+      <div class="row"><button class="ghost" onclick="demoLogin('reception')">تجربة كسكرتيرة</button>
+      <button class="ghost" onclick="demoLogin('assistant')">تجربة كمساعدة</button></div>
       <p class="muted">عيادة مثال ببيانات fake موسومة. ما تحطش فيها بيانات حقيقية.</p></div>
     <div class="card"><h2>عندك حساب؟ دخل</h2>
       <input id="li-user" placeholder="اسم المستخدم" autocomplete="username">
@@ -82,7 +89,7 @@ async function bookOnline(){
     $("#bk-msg").innerHTML = `<div class="notice">${esc(j.message)}</div>`;
   }catch(e){ $("#bk-msg").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
-async function demoLogin(){ try{ const j=await api({action:"demologin"}); token=j.token; localStorage.setItem("iyada-token",token); S=j; render(); }catch(e){ loginView(e.message); } }
+async function demoLogin(role){ try{ const j=await api({action:"demologin",role:role||'doctor'}); token=j.token; localStorage.setItem("iyada-token",token); S=j; render(); }catch(e){ loginView(e.message); } }
 async function login(){ try{ const j=await api({action:"login",username:$("#li-user").value,password:$("#li-pass").value}); token=j.token; localStorage.setItem("iyada-token",token); S=j; render(); }catch(e){ loginView(e.message); } }
 async function signup(){
   try{
@@ -101,7 +108,8 @@ function apptItem(a, showDate){
     <div class="muted">${showDate?esc(a.date)+" · ":""}${esc(a.time)}${a.chair?" · "+esc(a.chair):""}${wait!==null?" · كيتسنى منذ "+wait+" دقيقة":""} ${esc(a.phone||"")}</div></div>
     <div class="fix row" style="flex-wrap:nowrap">
       ${a.status==="pending_online"?`<button class="small" onclick="setStatus('${a.id}','scheduled')">أكد الحجز</button>`:""}
-      ${a.status==="scheduled"?`<button class="small" onclick="setStatus('${a.id}','arrived')">وصل</button>`:""}
+      ${a.status==="scheduled"?`<button class="small" onclick="setStatus('${a.id}','arrived')">وصل</button><button class="small ghost" onclick="setStatus('${a.id}','no_show')">ما جاش</button>`:""}
+      ${a.status==="arrived"?`<button class="small ghost" onclick="setStatus('${a.id}','no_show')">ما جاش</button>`:""}
       ${a.status==="arrived"?`<button class="small" onclick="setStatus('${a.id}','in_chair')">دخل للكرسي</button>`:""}
       ${a.status==="in_chair"?`<button class="small" onclick="setStatus('${a.id}','done')">سالا</button>`:""}
       ${a.patientId?`<button class="small ghost" onclick="openPatient('${a.patientId}')">الملف</button>`:""}
@@ -132,7 +140,10 @@ function viewToday(){
     <div class="stat"><b>${money(income)}</b>مداخيل اليوم</div>
   </div>
   ${pending.length?`<div class="card"><h2>طلبات حجز أونلاين (${pending.length})</h2>${pending.map(a=>apptItem(a,true)).join("")}</div>`:""}
-  <div class="card"><h2>قاعة الانتظار</h2>${waiting.length?waiting.map(a=>apptItem(a)).join(""):`<p class="muted">حتى واحد ما كيتسنى دابا.</p>`}</div>
+  <div class="card"><h2>قاعة الانتظار — وصل / كيتسنى / في الكرسي / سالا</h2>
+    ${waiting.length?waiting.map(a=>apptItem(a)).join(""):`<p class="muted">حتى واحد ما كيتسنى دابا.</p>`}
+    ${chair.length?`<h3>في الكرسي (${chair.length})</h3>${chair.map(a=>apptItem(a)).join("")}`:""}
+    <p class="muted">سالا اليوم: ${list.filter(a=>a.status==="done").length} · ما جاش اليوم: ${list.filter(a=>a.status==="no_show").length} · ما جاش هاد الشهر: ${S.appointments.filter(a=>a.status==="no_show"&&String(a.date).startsWith(t.slice(0,7))).length}</p></div>
   <div class="card"><h2>مواعيد اليوم <button class="small fix" style="float:left" onclick="apptForm()">+ موعد</button></h2>
     ${list.length?list.map(a=>apptItem(a)).join(""):`<p class="muted">ما كاين حتى موعد اليوم.</p>`}</div>`;
 }
@@ -168,7 +179,9 @@ function viewPatients(){
   return `<div class="card"><h2>المرضى (${S.patients.length}) <button class="small" style="float:left" onclick="patientForm()">+ مريض جديد</button></h2>
     <input placeholder="قلب بالاسم ولا الهاتف ولا رقم التغطية…" value="${esc(search)}" oninput="search=this.value;render(true)">
     ${list.map(p=>`<div class="item" onclick="openPatient('${p.id}')" style="cursor:pointer"><b>${esc(p.name)}</b>
-      <span class="badge">${esc(p.insurer||"")}</span>${p.allergies?`<span class="badge warn">حساسية: ${esc(p.allergies)}</span>`:""}
+      <span class="badge">${esc(p.insurer||"")}</span>${ageOf(p)?`<span class="badge">${ageOf(p)}</span>`:""}
+      ${canClinical()&&medicalAlerts(p).length?`<span class="badge warn">⚠ ${esc(medicalAlerts(p)[0])}</span>`:""}
+      ${noShows(p.id)?`<span class="badge warn">ما جاش ${noShows(p.id)} مرة</span>`:""}
       <div class="muted">${esc(p.phone||"")} · المتبقي: ${money(remaining(p.id))}</div></div>`).join("")||`<p class="muted">ما لقينا حتى مريض.</p>`}</div>`;
 }
 function patientForm(prefill){
@@ -181,11 +194,14 @@ function patientForm(prefill){
     <label>الاسم الكامل</label><input id="pf-name" value="${esc(p.name||"")}">
     <label>الهاتف</label><input id="pf-phone" value="${esc(p.phone||"")}">
     <div class="row"><div><label>التغطية</label><select id="pf-insurer">
-      ${["CNSS","CNOPS","Assurance privée","بدون تغطية"].map(x=>`<option ${p.insurer===x?"selected":""}>${x}</option>`).join("")}</select></div>
+      ${["CNSS","AMO","CNOPS","خاصة","بدون تغطية"].map(x=>`<option ${p.insurer===x?"selected":""}>${x}</option>`).join("")}</select></div>
     <div><label>رقم التغطية</label><input id="pf-insnum" value="${esc(p.insuranceNumber||"")}"></div></div>
     <div class="row"><div><label>تاريخ الولادة</label><input id="pf-birth" type="date" value="${esc(p.birthDate||"")}"></div>
     <div><label>رقم البطاقة الوطنية</label><input id="pf-cin" value="${esc(p.cin||"")}"></div></div>
     <label>الحساسية</label><input id="pf-allergies" value="${esc(p.allergies||"")}">
+    <label>الأمراض المزمنة</label><input id="pf-chronic" value="${esc(p.chronic||"")}" placeholder="السكري، الضغط…">
+    <label>الأدوية الحالية</label><input id="pf-meds" value="${esc(p.medications||"")}">
+    <label><input type="checkbox" id="pf-pregnant" style="width:auto" ${p.pregnant?"checked":""}> حامل</label>
     <label>العائلة</label><select id="pf-family"><option value="">— بلا عائلة —</option>
       ${S.families.map(f=>`<option value="${f.id}" ${p.familyId===f.id?"selected":""}>${esc(f.name)}</option>`).join("")}</select>
     <label>ملاحظات</label><textarea id="pf-notes">${esc(p.notes||"")}</textarea>
@@ -194,7 +210,8 @@ function patientForm(prefill){
 async function savePatient(id){
   const item={id:id||undefined,name:$("#pf-name").value,phone:$("#pf-phone").value,insurer:$("#pf-insurer").value,
     insuranceNumber:$("#pf-insnum").value,birthDate:$("#pf-birth").value,cin:$("#pf-cin").value,
-    allergies:$("#pf-allergies").value,familyId:$("#pf-family").value,notes:$("#pf-notes").value,
+    allergies:$("#pf-allergies").value,chronic:$("#pf-chronic").value,medications:$("#pf-meds").value,pregnant:$("#pf-pregnant").checked,
+    familyId:$("#pf-family").value,notes:$("#pf-notes").value,
     teeth:(patient(id)||{}).teeth||{}};
   if(!item.name.trim()) return alert("الاسم ضروري");
   try{ closeModal(); await act("patient",id?"update":"add",item); if(id) openPatient(id); }catch(e){ err(e); }
@@ -224,13 +241,18 @@ function navDoc(step){
 function zoomDoc(){ const img=$("#doc-img"); img.style.transform=img.style.transform?"":"scale(1.8)"; img.style.transition="transform .2s"; }
 function openPatient(id){
   const p=patient(id); if(!p) return;
+  api({action:"auditview",patientId:id}).catch(()=>{});
   const docs=S.documents.filter(d=>d.patientId===id);
   const radios=docs.filter(d=>d.kind==="radio"), other=docs.filter(d=>d.kind!=="radio");
   const works=S.works.filter(w=>w.patientId===id), pays=S.payments.filter(x=>x.patientId===id);
   const appts=S.appointments.filter(a=>a.patientId===id).sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
   const isDental=S.clinic.specialty==="dentaire";
   const teethNums=[...Array(16)].map((_,i)=>18-i).concat([...Array(16)].map((_,i)=>31+i));
-  modal(`<h2>${esc(p.name)}</h2>
+  const cons=(S.consultations||[]).filter(x=>x.patientId===id).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  const rxs=(S.prescriptions||[]).filter(x=>x.patientId===id).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  modal(`<h2>${esc(p.name)} ${ageOf(p)?`<span class="badge">${ageOf(p)}</span>`:""}</h2>
+    ${canClinical()&&medicalAlerts(p).length?`<div class="redalert">⚠ ${medicalAlerts(p).map(esc).join(" · ")}</div>`:""}
+    ${!canClinical()?`<div class="notice">السكرتيرة كتشوف غير المواعيد والخلاص — التشخيص محجوب.</div>`:""}
     <p><span class="badge">${esc(p.insurer||"")}</span> <span class="badge">${esc(p.insuranceNumber||"")}</span>
     ${p.allergies?`<span class="badge warn">حساسية: ${esc(p.allergies)}</span>`:""}</p>
     <p class="muted">الهاتف: ${esc(p.phone||"—")} · الولادة: ${esc(p.birthDate||"—")} · CIN: ${esc(p.cin||"—")}<br>${esc(p.notes||"")}</p>
@@ -240,8 +262,16 @@ function openPatient(id){
       <button class="small ghost" onclick="apptForm()">+ موعد</button>
       <button class="small danger" onclick="if(confirm('تحذف المريض؟')){closeModal();act('patient','delete',{id:'${id}'})}">حذف</button>
     </div>
+    ${canClinical()?`<h3>الكشف — علاش جا / التشخيص / شنو تدار</h3>
+    ${cons.map(x=>`<div class="item"><b>${esc(x.date)}</b> — ${esc(x.reason||"")}<div>التشخيص: <b>${esc(x.diagnosis||"")}</b></div><div class="muted">تدار: ${esc(x.done||"")} · ${esc(x.doctorName||"")}</div></div>`).join("")||`<p class="muted">ما كاين حتى كشف مسجل.</p>`}
+    <button class="small" onclick="consultForm('${id}')">+ كشف جديد</button>
+    <h3>الوصفات الموقعة (${rxs.length})</h3>
+    ${rxs.map(x=>`<div class="item"><b>${esc(x.date)}</b> <span class="badge ok">${x.confirmed?"مؤكدة وموقعة":"مسودة"}</span>
+      <div class="muted" style="white-space:pre-line">${esc(x.items||"")}</div>
+      <button class="small ghost" onclick="printRx('${x.id}')">طبع الوصفة A4</button></div>`).join("")||`<p class="muted">ما كاينة حتى وصفة.</p>`}
+    <button class="small" onclick="rxForm('${id}')">+ وصفة جديدة — تأكيد وتوقيع الطبيب</button>`:""}
     <h3>الوثائق الجاهزة للطباعة A4</h3>
-    <div class="row">${["CNSS","CNOPS","Ordonnance","Devis","Facture"].map(k=>`<button class="small ghost" onclick="printForm('${k}','${id}')">${k}</button>`).join("")}</div>
+    <div class="row">${["CNSS","CNOPS","Devis","Facture","Certificat","Lettre","Assurance"].map(k=>`<button class="small ghost" onclick="printForm('${k}','${id}')">${k}</button>`).join("")}</div>
     <p class="muted">نماذج مساعدة كتعمر من ملف المريض، ماشي وثائق رسمية.</p>
     ${isDental?`<h3>مخطط الأسنان</h3><div class="teeth">${teethNums.map(n=>`<button class="${(p.teeth||{})[n]||""}" onclick="cycleTooth('${id}',${n})">${n}</button>`).join("")}</div>
     <p class="muted">ضغط على السن: معالج ← تاج ← مفقود ← خاوي</p>`:""}
@@ -254,8 +284,9 @@ function openPatient(id){
     <input type="file" accept="image/*,.pdf" onchange="uploadDoc(this,'${id}')"></div>
     <h3>الأعمال والدفعات — المتبقي: ${money(remaining(id))}</h3>
     ${works.map(w=>`<div class="item"><b>${esc(w.title)}</b> <span class="badge">${esc(w.status)}</span>
-      <div class="muted">${esc(w.date)} · ${money(w.amountTotal)} · ${esc(w.detail||"")}</div></div>`).join("")||`<p class="muted">ما كاين حتى عمل.</p>`}
-    ${pays.map(x=>`<div class="item">دفعة ${money(x.amount)} <span class="muted">${esc(x.date)} · ${esc(x.method)} · ${esc(x.note||"")}</span></div>`).join("")}
+      <div class="muted">${esc(w.date)} · ${money(w.amountTotal)} · ${esc(w.detail||"")}${w.sessionsTotal?` · خطة العلاج: حصة ${w.sessionsDone||0}/${w.sessionsTotal}`:""}</div></div>`).join("")||`<p class="muted">ما كاين حتى عمل.</p>`}
+    ${pays.map(x=>`<div class="item">قسط/دفعة ${money(x.amount)} <span class="muted">${esc(x.date)} · ${esc(x.method)} · ${esc(x.note||"")}</span>
+      <button class="small ghost" style="float:left" onclick="printReceipt('${x.id}')">توصيل</button></div>`).join("")}
     <div class="row"><button class="small" onclick="workForm('${id}')">+ عمل</button>
     <button class="small ghost" onclick="payForm('${id}')">+ دفعة</button></div>
     <h3>المواعيد</h3>${appts.slice(0,8).map(a=>apptItem(a,true)).join("")||`<p class="muted">ما كاين حتى موعد.</p>`}
@@ -269,14 +300,15 @@ async function cycleTooth(pid,n){
 }
 function workForm(pid){
   modal(`<h2>عمل جديد</h2><select id="wf-title">${types().map(t=>`<option>${t}</option>`).join("")}</select>
-  <input id="wf-amount" type="number" placeholder="الثمن بالدرهم"><input id="wf-detail" placeholder="تفاصيل">
+  <input id="wf-amount" type="number" placeholder="الثمن بالدرهم (devis)"><input id="wf-detail" placeholder="تفاصيل">
+  <label>خطة العلاج — عدد الحصص</label><input id="wf-sessions" type="number" value="1" min="1">
   <div class="row"><button onclick="saveWork('${pid}')">حفظ</button><button class="ghost" onclick="openPatient('${pid}')">رجع</button></div>`);
 }
 async function saveWork(pid){
-  try{ await act("work","add",{patientId:pid,title:$("#wf-title").value,amountTotal:+$("#wf-amount").value||0,detail:$("#wf-detail").value,date:today(),status:"en_cours"}); openPatient(pid); }catch(e){ err(e); }
+  try{ await act("work","add",{patientId:pid,title:$("#wf-title").value,amountTotal:+$("#wf-amount").value||0,detail:$("#wf-detail").value,date:today(),status:"en_cours",sessionsTotal:+$("#wf-sessions").value||1,sessionsDone:0}); openPatient(pid); }catch(e){ err(e); }
 }
 function payForm(pid){
-  modal(`<h2>دفعة جديدة</h2><input id="pay-amount" type="number" placeholder="المبلغ بالدرهم">
+  modal(`<h2>قسط / دفعة جديدة</h2><p>المتبقي قبل الخلاص: <b>${money(Math.max(0,remaining(pid)))}</b></p><input id="pay-amount" type="number" placeholder="المبلغ بالدرهم">
   <select id="pay-method"><option>Espèces</option><option>Carte</option><option>Virement</option><option>Chèque</option></select>
   <input id="pay-note" placeholder="ملاحظة">
   <div class="row"><button onclick="savePay('${pid}')">حفظ</button><button class="ghost" onclick="openPatient('${pid}')">رجع</button></div>`);
@@ -304,6 +336,67 @@ async function uploadDoc(input,pid){
     openPatient(pid);
   }catch(e){ err(e); }
 }
+function consultForm(pid){
+  modal(`<h2>كشف جديد</h2><label>علاش جا؟</label><input id="cf-reason">
+  <label>التشخيص</label><input id="cf-diag"><label>شنو تدار؟</label><textarea id="cf-done"></textarea>
+  <div class="row"><button onclick="saveConsult('${pid}')">حفظ الكشف</button><button class="ghost" onclick="openPatient('${pid}')">رجع</button></div>`);
+}
+async function saveConsult(pid){
+  try{ await act("consultation","add",{patientId:pid,date:today(),reason:$("#cf-reason").value,diagnosis:$("#cf-diag").value,done:$("#cf-done").value,doctorName:S.clinic.doctorName||S.account.displayName}); openPatient(pid); }catch(e){ err(e); }
+}
+let sigCtx=null;
+function rxForm(pid){
+  modal(`<h2>وصفة جديدة</h2><label>الأدوية (سطر لكل دواء: الاسم، الجرعة، المدة)</label>
+  <textarea id="rx-items" rows="5" placeholder="Paracétamol 1g — 3 مرات في اليوم بعد الأكل"></textarea>
+  <label><input type="checkbox" id="rx-confirm" style="width:auto"> الطبيب أكد الوصفة بنفسو</label>
+  <label>توقيع الطبيب — سني بصبعك هنا</label>
+  <canvas id="sig" width="640" height="200" style="width:100%;border:1px solid #bcd4d9;border-radius:12px;touch-action:none;background:#fff"></canvas>
+  <div class="row"><button class="ghost" onclick="clearSig()">مسح التوقيع</button>
+  <button onclick="saveRx('${pid}')">حفظ الوصفة</button><button class="ghost" onclick="openPatient('${pid}')">رجع</button></div>`);
+  const c=$("#sig"); sigCtx=c.getContext("2d"); sigCtx.lineWidth=3; sigCtx.lineCap="round"; sigCtx.strokeStyle="#17323a";
+  let drawing=false;
+  const pos=e=>{const r=c.getBoundingClientRect();const t=e.touches?e.touches[0]:e;return[(t.clientX-r.left)*c.width/r.width,(t.clientY-r.top)*c.height/r.height];};
+  const start=e=>{drawing=true;const[x,y]=pos(e);sigCtx.beginPath();sigCtx.moveTo(x,y);e.preventDefault();};
+  const move=e=>{if(!drawing)return;const[x,y]=pos(e);sigCtx.lineTo(x,y);sigCtx.stroke();e.preventDefault();};
+  c.addEventListener("mousedown",start);c.addEventListener("mousemove",move);window.addEventListener("mouseup",()=>drawing=false);
+  c.addEventListener("touchstart",start,{passive:false});c.addEventListener("touchmove",move,{passive:false});c.addEventListener("touchend",()=>drawing=false);
+}
+function clearSig(){ const c=$("#sig"); if(c) sigCtx.clearRect(0,0,c.width,c.height); }
+async function saveRx(pid){
+  if(!$("#rx-items").value.trim()) return alert("كتب الأدوية");
+  if(!$("#rx-confirm").checked) return alert("خاص الطبيب يؤكد الوصفة قبل الحفظ");
+  const sig=$("#sig").toDataURL("image/png");
+  try{ await act("prescription","add",{patientId:pid,date:today(),items:$("#rx-items").value,doctorName:S.clinic.doctorName||S.account.displayName,confirmed:true,signature:sig}); openPatient(pid); }catch(e){ err(e); }
+}
+function printRx(id){
+  const x=(S.prescriptions||[]).find(r=>r.id===id); if(!x) return;
+  const p=patient(x.patientId)||{}, c=S.clinic;
+  const w=window.open("","_blank");
+  w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Ordonnance</title>
+  <style>body{font-family:Arial;padding:40px;color:#17323a}h1{color:#0a5c66;border-bottom:3px solid #0e7c86;padding-bottom:10px}
+  .meds{font-size:18px;line-height:2;white-space:pre-line;margin:30px 0}.sig{margin-top:50px;text-align:right}</style></head><body>
+  <h1>${esc(c.name)}</h1><p>${esc(x.doctorName||c.doctorName||"")} — ${esc(SPECIALTIES[c.specialty]||"")}<br>${esc(c.address||"")} ${esc(c.phone||"")}</p>
+  <h2>Ordonnance — ${esc(x.date)}</h2>
+  <p>Patient : <b>${esc(String(p.name||"").replace(/^مثال — /,""))}</b> ${ageOf(p)?"("+ageOf(p)+")":""}</p>
+  <div class="meds">${esc(x.items||"")}</div>
+  <div class="sig">Signature du praticien<br>${x.signature?`<img src="${x.signature}" style="width:260px">`:""}</div>
+  <script>window.print()<\/script></body></html>`);
+  w.document.close();
+}
+function printReceipt(payId){
+  const x=S.payments.find(p=>p.id===payId); if(!x) return;
+  const p=patient(x.patientId)||{}, c=S.clinic;
+  const w=window.open("","_blank");
+  w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Reçu</title>
+  <style>body{font-family:Arial;padding:40px;color:#17323a}h1{color:#0a5c66}table{width:100%;border-collapse:collapse}td{border:1px solid #bcd4d9;padding:10px}</style></head><body>
+  <h1>${esc(c.name)}</h1><h2>Reçu de paiement — توصيل خلاص</h2>
+  <table><tr><td>Patient</td><td><b>${esc(String(p.name||"").replace(/^مثال — /,""))}</b></td></tr>
+  <tr><td>Date</td><td>${esc(x.date)}</td></tr><tr><td>Montant reçu</td><td><b>${money(x.amount)}</b></td></tr>
+  <tr><td>Mode</td><td>${esc(x.method||"")}</td></tr>
+  <tr><td>Reste à payer</td><td>${money(Math.max(0,remaining(x.patientId)))}</td></tr></table>
+  <p style="margin-top:50px">Signature et cachet</p><script>window.print()<\/script></body></html>`);
+  w.document.close();
+}
 function printForm(kind,pid){
   const p=patient(pid), c=S.clinic;
   const w=window.open("","_blank");
@@ -312,7 +405,7 @@ function printForm(kind,pid){
   table{width:100%;border-collapse:collapse;margin:20px 0}td{border:1px solid #bcd4d9;padding:10px}
   .sig{margin-top:70px;display:flex;justify-content:space-between}</style></head><body>
   <h1>${esc(c.name)}</h1><p>${esc(c.doctorName||"")} — ${esc(SPECIALTIES[c.specialty]||"")}<br>${esc(c.address||"")} ${esc(c.phone||"")}</p>
-  <h2>${kind==="CNSS"?"Feuille de soins CNSS":kind==="CNOPS"?"Feuille de soins CNOPS":kind}</h2>
+  <h2>${{CNSS:"Feuille de soins CNSS",CNOPS:"Feuille de soins CNOPS",Certificat:"Certificat médical",Lettre:"Lettre à un confrère",Assurance:"Feuille d'assurance"}[kind]||kind}</h2>
   <table><tr><td>Patient</td><td><b>${esc(p.name.replace(/^مثال — /,""))}</b></td></tr>
   <tr><td>Téléphone</td><td>${esc(p.phone||"")}</td></tr>
   <tr><td>Couverture</td><td>${esc(p.insurer||"")} — ${esc(p.insuranceNumber||"")}</td></tr>
@@ -383,7 +476,28 @@ function viewMore(){
   const expense=m=>S.expenses.filter(p=>String(p.date).startsWith(m)).reduce((a,p)=>a+ +p.amount,0);
   const max=Math.max(1,...months.map(income));
   const tomorrow=S.appointments.filter(a=>a.date===addDays(today(),1)&&a.status==="scheduled");
+  const t=today();
+  const todayIncome=S.payments.filter(p=>p.date===t).reduce((a,p)=>a+ +p.amount,0);
+  const todayCash=S.payments.filter(p=>p.date===t&&/Espèces|كاش/.test(p.method||"")).reduce((a,p)=>a+ +p.amount,0);
+  const todayExp=S.expenses.filter(p=>p.date===t).reduce((a,p)=>a+ +p.amount,0);
+  const expectedCash=todayCash-todayExp;
+  const stock=S.stockItems||[];
   return `
+  ${canFinance()?`<div class="card"><h2>الخلاص وسد الصندوق — اليوم</h2>
+    <div class="grid"><div class="stat"><b>${money(todayIncome)}</b>مداخيل اليوم</div>
+    <div class="stat"><b>${money(todayExp)}</b>مصاريف اليوم</div>
+    <div class="stat"><b>${money(expectedCash)}</b>الكاش المنتظر في الصندوق</div></div>
+    <div class="row"><input id="cc-counted" type="number" placeholder="الكاش المحسوب بيدك">
+    <button class="fix" onclick="closeCash(${expectedCash},${todayIncome},${todayExp})">سد الصندوق</button></div>
+    ${(S.cashClosures||[]).slice(0,5).map(x=>`<div class="item"><b>${esc(x.date)}</b> منتظر ${money(x.expectedCash)} · محسوب ${money(x.countedCash)} ·
+      <span class="badge ${x.difference?"warn":"ok"}">الفرق ${money(x.difference)}</span> <span class="muted">${esc(x.closedBy||"")}</span></div>`).join("")}
+    <button class="small ghost" onclick="expenseForm()">+ مصروف</button></div>`:""}
+  ${S.account.role!=="reception"?`<div class="card"><h2>السطوك — المواد وتاريخ الصلاحية <button class="small" style="float:left" onclick="stockForm()">+ مادة</button></h2>
+    ${stock.map(x=>{const expired=x.expiry&&x.expiry<t, soon=x.expiry&&x.expiry<=addDays(t,30), low=+x.qty<=+x.lowAt;
+      return `<div class="item"><b>${esc(x.name)}</b> — بقا <b>${esc(x.qty)} ${esc(x.unit||"")}</b>
+      ${expired?`<span class="badge warn">سالا الصلاحية ${esc(x.expiry)}</span>`:soon?`<span class="badge warn">الصلاحية قريبة ${esc(x.expiry)}</span>`:`<span class="badge ok">صلاحية ${esc(x.expiry||"—")}</span>`}
+      ${low?`<span class="badge warn">قرب يسالي</span>`:""}
+      <button class="small ghost" style="float:left" onclick="stockAdjust('${x.id}')">زيد/نقص</button></div>`}).join("")||`<p class="muted">ما كاينة حتى مادة.</p>`}</div>`:""}
   <div class="card"><h2>الوثائق والراديوات (${S.documents.length})</h2>
     <div class="row">${[["all","الكل"],["radio","Radios"],["document","وثائق"],["lab","تحاليل"]].map(([k,v])=>
       `<button class="small ${docFilter===k?"":"ghost"}" onclick="docFilter='${k}';render()">${v}</button>`).join("")}</div>
@@ -428,8 +542,39 @@ function viewMore(){
     <hr>
     <div class="row"><button class="ghost" onclick="if(confirm('تحذف بيانات المثال؟'))act('patient','clearDemo',{})">حذف الأمثلة</button>
     <button class="ghost" onclick="act('patient','restoreDemo',{})">رجع الأمثلة</button></div>
-    <p class="muted">بيانات صحية حساسة: كل عيادة كتشوف غير بياناتها. قبل البيع الواسع خاص CNDP وقانون 09-08.</p>
+    <p class="muted">بيانات صحية حساسة: كل عيادة كتشوف غير بياناتها، السكرتيرة ما كتشوفش التشخيص، وميساجات واتساب بلا مرض. القفل الأوتوماتيك بعد 10 دقائق خمول. قبل البيع الواسع خاص CNDP وقانون 09-08 وذكر مكان السيرفر — هادشي من بعد بقرار مول التطبيق.</p>
+    ${["admin","doctor"].includes(S.account.role)?`<div class="row"><button class="ghost" onclick="downloadBackup()">نسخة احتياطية — نزل البيانات</button></div>
+    <h3>سجل التدقيق — شكون شاف ولا بدل</h3>
+    ${(S.auditLog||[]).slice(0,15).map(a=>`<div class="item"><b>${esc(a.actor)}</b> ${esc(a.action)} <span class="muted">${esc(a.kind)} · ${esc(a.label||"")} · ${esc(String(a.at||"").slice(0,16).replace("T"," "))}</span></div>`).join("")||`<p class="muted">خاوي</p>`}`:""}
     <button class="danger big" onclick="logout()">تسجيل الخروج</button></div>`;
+}
+async function closeCash(expected,income,expenses){
+  const counted=+$("#cc-counted").value;
+  if(!$("#cc-counted").value) return alert("دخل الكاش المحسوب بيدك");
+  try{ await act("cashClosure","add",{date:today(),expectedCash:expected,countedCash:counted,difference:counted-expected,income,expenses,closedBy:S.account.displayName}); }catch(e){ err(e); }
+}
+function stockForm(){
+  modal(`<h2>مادة جديدة في السطوك</h2><input id="sf-name" placeholder="الاسم">
+  <div class="row"><input id="sf-qty" type="number" placeholder="الكمية"><input id="sf-unit" placeholder="الوحدة"></div>
+  <label>تنبيه ملي توصل ل</label><input id="sf-low" type="number" value="2">
+  <label>تاريخ الصلاحية</label><input id="sf-expiry" type="date">
+  <div class="row"><button onclick="saveStock()">حفظ</button><button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
+}
+async function saveStock(){
+  try{ closeModal(); await act("stock","add",{name:$("#sf-name").value,qty:+$("#sf-qty").value||0,unit:$("#sf-unit").value,lowAt:+$("#sf-low").value||0,expiry:$("#sf-expiry").value}); }catch(e){ err(e); }
+}
+async function stockAdjust(id){
+  const x=(S.stockItems||[]).find(i=>i.id===id); if(!x) return;
+  const v=prompt("الكمية الجديدة ديال "+x.name+" ("+(x.unit||"")+")",x.qty); if(v===null) return;
+  try{ await act("stock","update",{...x,qty:+v||0}); }catch(e){ err(e); }
+}
+async function downloadBackup(){
+  try{
+    const j=await api({action:"backup"});
+    const blob=new Blob([JSON.stringify(j,null,2)],{type:"application/json"});
+    const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
+    a.download="dalil-aliyada-backup-"+today()+".json"; a.click();
+  }catch(e){ err(e); }
 }
 function familyForm(){
   modal(`<h2>عائلة جديدة</h2><input id="ff-name" placeholder="اسم العائلة"><input id="ff-phone" placeholder="الهاتف">
@@ -490,9 +635,20 @@ function render(keepFocus){
     `<button class="${tab===k?"on":""}" onclick="tab='${k}';render()">${v}${k==="messages"&&unread?`<span class="dot">${unread}</span>`:""}</button>`).join("")}</nav>`;
   if(keepFocus){ const inp=document.querySelector("main input"); if(inp){ inp.focus(); inp.setSelectionRange(inp.value.length,inp.value.length); } }
 }
+let idleTimer=null;
+function armLock(){
+  clearTimeout(idleTimer);
+  idleTimer=setTimeout(()=>{
+    if(!S) return;
+    modal(`<h2>🔒 تقفل التطبيق</h2><p class="muted">قفل أوتوماتيك بعد 10 دقائق بلا خدمة، لحماية معلومات المرضى.</p>
+    <button class="big" onclick="closeModal();armLock()">حل القفل وكمل</button>
+    <button class="big ghost" onclick="logout()">تسجيل الخروج</button>`);
+  },10*60*1000);
+}
+["click","keydown","touchstart"].forEach(ev=>document.addEventListener(ev,()=>{ if(S) armLock(); },{passive:true}));
 (async()=>{
   if(token){
-    try{ S=await api({action:"getstate"}); render(); return; }
+    try{ S=await api({action:"getstate"}); render(); armLock(); return; }
     catch(e){ token=""; localStorage.removeItem("iyada-token"); }
   }
   loginView();
