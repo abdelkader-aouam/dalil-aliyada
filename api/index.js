@@ -29,7 +29,7 @@ function docSvg(title, lines) {
 function seedData() {
   const t = today();
   const names = ["سارة بنعمر","يوسف بنعمر","خديجة العلوي","عمر العلوي","مريم الإدريسي","حسن الإدريسي","فاطمة الزهراء بناني","كريم التازي","نادية الرامي","سفيان الوزاني","ليلى الحجامي","أيوب الشرقاوي","هند بنسعيد","طارق المزوار"];
-  const insurers = ["CNSS","CNOPS","CNSS","CNSS","CNOPS","بدون تغطية","CNSS","Assurance privée","CNOPS","CNSS","بدون تغطية","CNSS","CNOPS","CNSS"];
+  const insurers = ["CNSS","AMO","CNSS","CNOPS","AMO","بدون تغطية","CNSS","خاصة","CNOPS","CNSS","بدون تغطية","AMO","CNOPS","CNSS"];
   const families = [
     { id: "fam1", name: "مثال — عائلة بنعمر", phone: "0610000001" },
     { id: "fam2", name: "مثال — عائلة العلوي", phone: "0610000002" },
@@ -40,6 +40,9 @@ function seedData() {
     insurer: insurers[i], insuranceNumber: insurers[i] === "بدون تغطية" ? "" : String(123456789 + i * 11111111),
     cin: "AB" + (100000 + i * 12345), birthDate: (1978 + i) + "-0" + ((i % 9) + 1) + "-15",
     allergies: i % 4 === 0 ? "Pénicilline" : i % 5 === 0 ? "Aspirine" : "",
+    chronic: i % 3 === 0 ? "السكري — مثال" : i % 4 === 1 ? "ارتفاع الضغط — مثال" : "",
+    medications: i % 3 === 0 ? "Metformine — مثال" : i % 4 === 1 ? "Amlodipine — مثال" : "",
+    pregnant: i === 4,
     notes: "ملف مثال fake للتجربة", familyId: i < 2 ? "fam1" : i < 4 ? "fam2" : i < 6 ? "fam3" : "",
     teeth: i === 0 ? { "16": "treated", "36": "missing", "46": "crown" } : {}, isDemo: true,
   }));
@@ -62,7 +65,7 @@ function seedData() {
   const works = [], payments = [];
   patients.forEach((p, i) => {
     const total = [300,750,1200,1650,2100,2550][i % 6];
-    works.push({ id: "w" + (i + 1), patientId: p.id, title: types[i % types.length], detail: "عمل مثال fake", amountTotal: total, date: addDays(t, -i), status: i % 2 ? "en_cours" : "termine", isDemo: true });
+    works.push({ id: "w" + (i + 1), patientId: p.id, title: types[i % types.length], detail: "عمل مثال fake", amountTotal: total, date: addDays(t, -i), status: i % 2 ? "en_cours" : "termine", sessionsTotal: 3, sessionsDone: i % 3, isDemo: true });
     payments.push({ id: "pay" + (i + 1), patientId: p.id, workId: "w" + (i + 1), familyId: "", amount: Math.round(total * (i % 3 === 0 ? 1 : 0.4)), date: addDays(t, -i), method: i % 2 ? "Carte" : "Espèces", note: "مثال", isDemo: true });
   });
   for (let m = 1; m <= 5; m++) {
@@ -102,9 +105,56 @@ function seedData() {
     { id: "l3", patientId: "p8", patientName: patients[7].name, title: "Bridge 3 éléments — مثال", partner: "Labo النور مثال", sentDate: addDays(t, -10), expectedDate: addDays(t, -4), returnedDate: addDays(t, -3), cost: 2100, isDemo: true },
     { id: "l4", patientId: "p10", patientName: patients[9].name, title: "Gouttière — مثال", partner: "Labo النور مثال", sentDate: addDays(t, -1), expectedDate: addDays(t, 5), returnedDate: "", cost: 450, isDemo: true },
   ];
-  return { patients, appointments, works, payments, expenses, documents, messages, families, labOrders };
+  const consultations = [
+    { id: "c1", patientId: "p1", date: addDays(t,-2), reason: "ألم في الضرس — مثال", diagnosis: "Carie 16 — مثال fake", done: "Soin provisoire — مثال", doctorName: "د. مثال", isDemo: true },
+    { id: "c2", patientId: "p5", date: addDays(t,-5), reason: "مراقبة — مثال", diagnosis: "Suivi — مثال fake", done: "Contrôle — مثال", doctorName: "د. مثال", isDemo: true },
+  ];
+  const prescriptions = [
+    { id: "rx1", patientId: "p1", date: addDays(t,-2), items: "Paracétamol 1g — 3 مرات في اليوم بعد الأكل (مثال)\nAmoxicilline 1g — مرتين في اليوم (مثال)", doctorName: "د. مثال", confirmed: true, signature: "", isDemo: true },
+  ];
+  const stockItems = [
+    { id: "s1", name: "مثال — قفازات", qty: 8, unit: "علبة", lowAt: 3, expiry: addDays(t,180), isDemo: true },
+    { id: "s2", name: "مثال — مخدر موضعي", qty: 2, unit: "علبة", lowAt: 3, expiry: addDays(t,20), isDemo: true },
+    { id: "s3", name: "مثال — كمامات", qty: 120, unit: "حبة", lowAt: 50, expiry: addDays(t,300), isDemo: true },
+    { id: "s4", name: "مثال — مادة حشو", qty: 1, unit: "أنبوب", lowAt: 2, expiry: addDays(t,-5), isDemo: true },
+  ];
+  const cashClosures = [
+    { id: "cc1", date: addDays(t,-1), expectedCash: 1450, countedCash: 1450, difference: 0, income: 1900, expenses: 450, note: "مثال fake", closedBy: "مثال — السكرتيرة", isDemo: true },
+  ];
+  const auditLog = [
+    { id: "au1", at: new Date(Date.now()-7200000).toISOString(), actor: "د. مثال", role: "doctor", action: "شاف ملف مريض", kind: "patient", itemId: "p1", label: patients[0].name, isDemo: true },
+  ];
+  return { patients, appointments, works, payments, expenses, documents, messages, families, labOrders, consultations, prescriptions, stockItems, cashClosures, auditLog };
 }
-const emptyData = () => ({ patients: [], appointments: [], works: [], payments: [], expenses: [], documents: [], messages: [], families: [], labOrders: [] });
+const emptyData = () => ({ patients: [], appointments: [], works: [], payments: [], expenses: [], documents: [], messages: [], families: [], labOrders: [], consultations: [], prescriptions: [], stockItems: [], cashClosures: [], auditLog: [] });
+function normalize(data, isDemo) {
+  const base = emptyData(); let changed = false;
+  for (const k of Object.keys(base)) if (!Array.isArray(data[k])) { data[k] = []; changed = true; }
+  if (isDemo) {
+    const seed = seedData();
+    for (const k of ["consultations","prescriptions","stockItems","cashClosures","auditLog"])
+      if (!data[k].length) { data[k] = seed[k]; changed = true; }
+    data.patients.forEach(p => {
+      const sp = seed.patients.find(x => x.id === p.id);
+      if (sp) for (const f of ["chronic","medications","pregnant"]) if (p[f] === undefined) { p[f] = sp[f]; changed = true; }
+    });
+  }
+  return changed;
+}
+const CLINICAL = ["admin","doctor","assistant"];
+function filterForRole(data, role) {
+  const d = JSON.parse(JSON.stringify(data));
+  if (role === "reception") {
+    // السكرتيرة: مواعيد وخلاص فقط — بلا تشخيص ولا معلومات طبية حساسة
+    d.consultations = []; d.prescriptions = []; d.auditLog = [];
+    d.documents = d.documents.filter(x => x.kind !== "radio");
+    d.patients = d.patients.map(p => ({ ...p, chronic: "", medications: "", pregnant: false, notes: "", teeth: {} }));
+    d.stockItems = [];
+  }
+  if (role === "assistant") { d.auditLog = []; d.cashClosures = []; }
+  if (!["admin","doctor"].includes(role)) d.auditLog = [];
+  return d;
+}
 
 let ready = null;
 async function ensure(sql) {
@@ -137,13 +187,14 @@ async function makeSession(sql, accountId) {
 }
 async function stateFor(sql, acc) {
   const data = await getData(sql, acc.clinic_id);
+  if (normalize(data, !!acc.is_demo)) await saveData(sql, acc.clinic_id, data);
   const team = await sql`SELECT id, username, display_name, role, status FROM accounts WHERE clinic_id=${acc.clinic_id} ORDER BY id`;
   let pending = [];
   if (acc.is_global_admin) pending = await sql`SELECT a.id, a.display_name, a.username, c.name AS clinic_name, c.specialty FROM accounts a JOIN clinics c ON c.id=a.clinic_id WHERE a.status='pending' ORDER BY a.id`;
   return { ok: true,
     account: { id: acc.id, displayName: acc.display_name, username: acc.username, role: acc.role, clinicId: acc.clinic_id, isGlobalAdmin: !!acc.is_global_admin },
     clinic: { id: acc.clinic_id, name: acc.clinic_name, specialty: acc.specialty, doctorName: acc.doctor_name, phone: acc.clinic_phone, address: acc.address, googleReviewUrl: acc.google_review_url, reminderMonths: acc.reminder_months, isDemo: !!acc.is_demo },
-    team, pending, ...data };
+    team, pending, ...filterForRole(data, acc.role) };
 }
 
 module.exports = async (req, res) => {
@@ -155,6 +206,7 @@ module.exports = async (req, res) => {
     const send = (o, code = 200) => { res.statusCode = code; res.end(JSON.stringify(o)); };
 
     if (action === "demologin") {
+      const demoUser = { doctor: "demo-owner", reception: "demo-reception", assistant: "demo-assistant" }[body.role] || "demo-owner";
       let rows = await sql`SELECT * FROM accounts WHERE username='demo-owner'`;
       if (!rows.length) {
         const c = await sql`INSERT INTO clinics (name, specialty, doctor_name, status, is_demo) VALUES ('عيادة مثال — للتجربة','dentaire','د. مثال','approved',TRUE) RETURNING id`;
@@ -165,7 +217,13 @@ module.exports = async (req, res) => {
         await saveData(sql, cid, seedData());
         rows = await sql`SELECT * FROM accounts WHERE username='demo-owner'`;
       }
-      const token = await makeSession(sql, rows[0].id);
+      const cid0 = rows[0].clinic_id;
+      for (const [un, dn, role] of [["demo-reception","مثال — سكرتيرة الاستقبال","reception"],["demo-assistant","مثال — المساعدة","assistant"]]) {
+        const ex = await sql`SELECT id FROM accounts WHERE username=${un}`;
+        if (!ex.length) { const ss = uid(); await sql`INSERT INTO accounts (username, pass_hash, salt, display_name, role, clinic_id, status) VALUES (${un},${hash("demo", ss)},${ss},${dn},${role},${cid0},'approved')`; }
+      }
+      const chosen = await sql`SELECT * FROM accounts WHERE username=${demoUser}`;
+      const token = await makeSession(sql, chosen[0].id);
       const acc = await auth(sql, token);
       return send({ ...(await stateFor(sql, acc)), token, message: "مرحباً بيك في عيادة المثال — جرّب كلشي بلا كلمة سر" });
     }
@@ -249,18 +307,45 @@ module.exports = async (req, res) => {
       await sql`UPDATE clinics SET name=${body.name || acc.clinic_name}, specialty=${body.specialty || acc.specialty}, doctor_name=${body.doctorName || ""}, phone=${body.phone || ""}, address=${body.address || ""}, google_review_url=${body.googleReviewUrl || ""}, reminder_months=${body.reminderMonths || 6} WHERE id=${acc.clinic_id}`;
       return send(await stateFor(sql, await auth(sql, body.token)));
     }
+    if (action === "auditview") {
+      const data = await getData(sql, acc.clinic_id); normalize(data, !!acc.is_demo);
+      const p = data.patients.find(x => x.id === body.patientId);
+      data.auditLog.unshift({ id: uid(), at: new Date().toISOString(), actor: acc.display_name, role: acc.role, action: "شاف ملف مريض", kind: "patient", itemId: body.patientId || "", label: p ? p.name : "" });
+      data.auditLog = data.auditLog.slice(0, 500);
+      await saveData(sql, acc.clinic_id, data);
+      return send({ ok: true });
+    }
+    if (action === "backup") {
+      if (!["admin","doctor"].includes(acc.role)) return send({ ok: false, error: "النسخة الاحتياطية غير للطبيب/المدير" }, 403);
+      const data = await getData(sql, acc.clinic_id); normalize(data, !!acc.is_demo);
+      return send({ ok: true, exportedAt: new Date().toISOString(), clinic: acc.clinic_name, data });
+    }
     if (action === "act") {
       const data = await getData(sql, acc.clinic_id);
       const op = body.op, item = body.item || {};
-      const coll = { patient: "patients", appointment: "appointments", work: "works", payment: "payments", expense: "expenses", document: "documents", message: "messages", family: "families", lab: "labOrders" }[body.kind];
+      normalize(data, !!acc.is_demo);
+      const coll = { patient: "patients", appointment: "appointments", work: "works", payment: "payments", expense: "expenses", document: "documents", message: "messages", family: "families", lab: "labOrders", consultation: "consultations", prescription: "prescriptions", stock: "stockItems", cashClosure: "cashClosures" }[body.kind];
       if (!coll) return send({ ok: false, error: "نوع غير معروف" }, 400);
-      if (body.kind === "expense" && !["admin","doctor"].includes(acc.role)) return send({ ok: false, error: "المصاريف غير للمدير/الطبيب" }, 403);
+      if (["expense","cashClosure"].includes(body.kind) && !["admin","doctor","reception"].includes(acc.role)) return send({ ok: false, error: "الخلاص وسد الصندوق غير للطبيب/السكرتيرة" }, 403);
+      if (["consultation","prescription"].includes(body.kind) && !CLINICAL.includes(acc.role)) return send({ ok: false, error: "التشخيص والوصفة غير للطبيب والمساعدة — السكرتيرة ما كتشوفهمش" }, 403);
+      if (body.kind === "stock" && acc.role === "reception") return send({ ok: false, error: "السطوك ماشي من صلاحيات السكرتيرة" }, 403);
+      if (body.kind === "payment" && acc.role === "assistant") return send({ ok: false, error: "الخلاص عند السكرتيرة والطبيب" }, 403);
+      if (body.kind === "appointment" && ["add","update"].includes(op) && !["cancelled","no_show","done"].includes(item.status || "scheduled")) {
+        const clash = data.appointments.find(a => a.id !== item.id && a.date === item.date && a.time === item.time && !["cancelled","no_show","done"].includes(a.status));
+        if (clash) return send({ ok: false, error: "تعارض: كاين موعد آخر في نفس الوقت (" + clash.time + " — " + clash.patientName + "). اختار وقت آخر." }, 409);
+      }
       if (op === "add") { item.id = item.id || uid(); data[coll].push(item); }
       else if (op === "update") { const i = data[coll].findIndex(x => x.id === item.id); if (i >= 0) data[coll][i] = { ...data[coll][i], ...item }; }
       else if (op === "delete") { data[coll] = data[coll].filter(x => x.id !== item.id); }
       else if (op === "clearDemo") { for (const k of Object.keys(data)) data[k] = data[k].filter(x => !x.isDemo); }
       else if (op === "restoreDemo") { const s = seedData(); for (const k of Object.keys(data)) data[k] = [...data[k].filter(x => !x.isDemo), ...s[k]]; }
       else return send({ ok: false, error: "عملية غير معروفة" }, 400);
+      if (!["clearDemo","restoreDemo"].includes(op)) {
+        data.auditLog.unshift({ id: uid(), at: new Date().toISOString(), actor: acc.display_name, role: acc.role,
+          action: op === "add" ? "زاد" : op === "update" ? "بدل" : "مسح", kind: body.kind, itemId: item.id || "",
+          label: item.name || item.patientName || item.title || item.body || "" });
+        data.auditLog = data.auditLog.slice(0, 500);
+      }
       await saveData(sql, acc.clinic_id, data);
       return send(await stateFor(sql, acc));
     }
