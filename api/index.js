@@ -1,5 +1,8 @@
 // دليل العيادة — API مستقلة. البيانات في Neon (DATABASE_URL في env فقط).
 // كل عيادة بياناتها معزولة: clinic_data صف واحد لكل عيادة، والحساب مربوط بعيادته.
+// تصايب عيادة حقيقية خاصو كود تفعيل من عند صاحب التطبيق (OWNER_SECRET في env):
+// كود جديد كل مرة، كيسالي من بعد 60 ثانية، الجديد كيلغي القديم اللي ما تستعملش، واستعمال مرة وحدة.
+// وضع العينة (demologin ببيانات مثال) كيبقى مفتوح للتجربة.
 const crypto = require("crypto");
 let sqlClient = null;
 async function db() {
@@ -11,6 +14,13 @@ async function db() {
   return sqlClient;
 }
 const hash = (p, salt) => crypto.createHash("sha256").update(salt + ":" + p).digest("hex");
+const hashCode = c => crypto.createHash("sha256").update("clinique:" + String(c || "").trim().toUpperCase()).digest("hex");
+function isOwner(req) {
+  const secret = process.env.OWNER_SECRET || "";
+  const given = String((req.headers && req.headers["x-owner-secret"]) || "");
+  if (!secret || !given || given.length !== secret.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(secret));
+}
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (d, n) => { const x = new Date(d + "T12:00:00"); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
@@ -163,6 +173,7 @@ async function ensure(sql) {
     await sql`CREATE TABLE IF NOT EXISTS accounts (id SERIAL PRIMARY KEY, username TEXT UNIQUE, pass_hash TEXT, salt TEXT, display_name TEXT, role TEXT, clinic_id INT, status TEXT DEFAULT 'pending', is_global_admin BOOLEAN DEFAULT FALSE, created_at TIMESTAMPTZ DEFAULT now())`;
     await sql`CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, account_id INT, created_at TIMESTAMPTZ DEFAULT now())`;
     await sql`CREATE TABLE IF NOT EXISTS clinic_data (clinic_id INT PRIMARY KEY, data JSONB)`;
+    await sql`CREATE TABLE IF NOT EXISTS activation_codes (id SERIAL PRIMARY KEY, code_hash TEXT UNIQUE, expires_at TIMESTAMPTZ, used_by INT, used_at TIMESTAMPTZ, cancelled_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT now())`;
   })();
   return ready;
 }
@@ -205,6 +216,16 @@ module.exports = async (req, res) => {
     const action = body.action || (req.query && req.query.action) || "";
     const send = (o, code = 200) => { res.statusCode = code; res.end(JSON.stringify(o)); };
 
+    if (action === "ownercode") {
+      // غير صاحب التطبيق (OWNER_SECRET في env) يقدر يولد كود تفعيل.
+      // الكود كيبان مرة وحدة في الرد، وكيتحفظ غير الـhash ديالو.
+      if (!isOwner(req)) return send({ ok: false, error: "ممنوع" }, 403);
+      // كود جديد كيلغي نيشان أي كود قديم ما تستعملش
+      await sql`UPDATE activation_codes SET cancelled_at=now() WHERE used_at IS NULL AND cancelled_at IS NULL`;
+      const code = "BC-" + crypto.randomBytes(8).toString("hex").toUpperCase().match(/.{4}/g).join("-");
+      await sql`INSERT INTO activation_codes (code_hash, expires_at) VALUES (${hashCode(code)}, now() + interval '60 seconds')`;
+      return send({ ok: true, code, expiresInSeconds: 60 });
+    }
     if (action === "demologin") {
       const demoUser = { doctor: "demo-owner", reception: "demo-reception", assistant: "demo-assistant" }[body.role] || "demo-owner";
       let rows = await sql`SELECT * FROM accounts WHERE username='demo-owner'`;
@@ -228,22 +249,37 @@ module.exports = async (req, res) => {
       return send({ ...(await stateFor(sql, acc)), token, message: "مرحباً بيك في عيادة المثال — جرّب كلشي بلا كلمة سر" });
     }
     if (action === "signup") {
+      // حتى واحد ما يصايب عيادة حقيقية بلا كود تفعيل من عند صاحب التطبيق.
       const name = String(body.displayName || "").trim();
       if (!name) return send({ ok: false, error: "الاسم ضروري" }, 400);
       if (!body.consent) return send({ ok: false, error: "خاصك توافق على الشروط" }, 400);
+      if (!String(body.activationCode || "").trim())
+        return send({ ok: false, error: "خاص كود التفعيل من عند صاحب التطبيق باش تصايب عيادة حقيقية" }, 400);
       const username = String(body.username || "").trim().toLowerCase() || ("clinic-" + uid());
       const exists = await sql`SELECT id FROM accounts WHERE username=${username}`;
       if (exists.length) return send({ ok: false, error: "اسم المستخدم مستعمل" }, 400);
-      const first = await sql`SELECT COUNT(*)::int AS n FROM accounts WHERE is_global_admin=TRUE`;
-      const isFirst = first[0].n === 0;
-      const c = await sql`INSERT INTO clinics (name, specialty, doctor_name, status) VALUES (${body.clinicName || "عيادتي"}, ${body.specialty || "generale"}, ${name}, ${isFirst ? "approved" : "pending"}) RETURNING id`;
-      const salt = uid();
-      const a = await sql`INSERT INTO accounts (username, pass_hash, salt, display_name, role, clinic_id, status, is_global_admin)
-        VALUES (${username}, ${hash(body.password || "", salt)}, ${salt}, ${name}, 'admin', ${c[0].id}, ${isFirst ? "approved" : "pending"}, ${isFirst}) RETURNING id`;
-      await saveData(sql, c[0].id, seedData());
-      if (!isFirst) return send({ ok: true, pending: true, message: "طلبك وصل، كينتظر موافقة المدير" });
-      const token = await makeSession(sql, a[0].id);
-      return send({ ...(await stateFor(sql, await auth(sql, token))), token });
+      // حجز الكود في عملية وحدة: خاصو يكون ما تستعملش، ما تلغاش، وما سالاتش الدقيقة ديالو
+      const claimed = await sql`UPDATE activation_codes SET used_at=now()
+        WHERE code_hash=${hashCode(body.activationCode)} AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > now()
+        RETURNING id`;
+      if (!claimed.length)
+        return send({ ok: false, error: "كود التفعيل غلط ولا سالا ولا تستعمل من قبل — طلب كود جديد من عند صاحب التطبيق" }, 400);
+      try {
+        const first = await sql`SELECT COUNT(*)::int AS n FROM accounts WHERE is_global_admin=TRUE`;
+        const isFirst = first[0].n === 0;
+        const c = await sql`INSERT INTO clinics (name, specialty, doctor_name, status) VALUES (${body.clinicName || "عيادتي"}, ${body.specialty || "generale"}, ${name}, 'approved') RETURNING id`;
+        const salt = uid();
+        const a = await sql`INSERT INTO accounts (username, pass_hash, salt, display_name, role, clinic_id, status, is_global_admin)
+          VALUES (${username}, ${hash(body.password || "", salt)}, ${salt}, ${name}, 'admin', ${c[0].id}, 'approved', ${isFirst}) RETURNING id`;
+        await sql`UPDATE activation_codes SET used_by=${c[0].id} WHERE id=${claimed[0].id}`;
+        await saveData(sql, c[0].id, seedData());
+        const token = await makeSession(sql, a[0].id);
+        return send({ ...(await stateFor(sql, await auth(sql, token))), token });
+      } catch (e) {
+        // إلا فشل التصايب من بعد حجز الكود، رجع الكود إلا ما زال في الدقيقة ديالو
+        await sql`UPDATE activation_codes SET used_at=NULL WHERE id=${claimed[0].id} AND used_by IS NULL`;
+        throw e;
+      }
     }
     if (action === "login") {
       const rows = await sql`SELECT * FROM accounts WHERE username=${String(body.username || "").trim().toLowerCase()}`;
