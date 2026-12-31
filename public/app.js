@@ -210,7 +210,7 @@ function viewToday(){
   const service=(tabName,ic,title,sub,chip)=>`<button class="service" onclick="tab='${tabName}';render()">
     <span class="service-ic">${icon(ic)}</span>
     <span class="service-tx"><b>${title}</b><small>${sub}</small></span>
-    <span class="chip">${chip}</span><span class="service-chev">${icon("chev")}</span></button>`;
+    <span class="service-side"><span class="service-chev">${icon("chev")}</span><span class="chip">${chip}</span></span></button>`;
   return `
   <div class="hero">
     <span class="date-pill">${icon("calendar")}${esc(dateAr)}${S.clinic.address?" · "+esc(S.clinic.address):""}</span>
@@ -228,7 +228,7 @@ function viewToday(){
     ${service("patients","folder","ملفات المرضى",canClinical()?"السجلات الطبية والمعلومات":"المواعيد والخلاص — التشخيص محجوب","+"+S.patients.length+" مريض")}
     ${service("messages","wa","الرسائل والواتساب","تواصل سريع مع المرضى",unread?unread+" جديد":"حتى جديد")}
   </div>
-  ${next?`<div class="next-card"><div class="next-tx"><small>الموعد الجاي</small><b>${esc(next.patientName)}</b>
+  ${next?`<div class="next-card"><span class="next-avatar">${esc(String(next.patientName||"؟").trim().charAt(0))}</span><div class="next-tx"><small>الموعد الجاي</small><b>${esc(next.patientName)}</b>
     <span>${icon("clock")} ${esc(next.time)} · ${esc(next.type)}${next.chair?" · "+esc(next.chair):""}</span></div>
     ${next.patientId?`<button class="ghost" onclick="openPatient('${next.patientId}')">التفاصيل ${icon("chev")}</button>`
       :`<button class="ghost" onclick="tab='calendar';render()">التفاصيل ${icon("chev")}</button>`}</div>`
@@ -757,10 +757,13 @@ function render(keepFocus,preserveScroll){
   const unread=S.messages.filter(m=>!m.isRead&&m.role!==(S.account.role==="reception"?"reception":"doctor")).length;
   const views={today:viewToday,calendar:viewCalendar,patients:viewPatients,messages:viewMessages,more:viewMore};
   $("#app").innerHTML = `
-  <header><img src="icon-192.png?v=1.8" alt="">
-    <div><h1>${esc(S.clinic.name)}</h1><small>${esc(SPECIALTIES[S.clinic.specialty]||"")}${S.clinic.doctorName?" · "+esc(S.clinic.doctorName):""} · متابعة دقيقة</small></div>
-    <div class="sp"></div>
-    <button class="bell-btn" aria-label="الرسائل" onclick="tab='messages';render()">${icon("bell")}${unread?`<span class="dot">${unread}</span>`:""}</button>
+  <header>
+    <div class="brand"><img src="icon-192.png?v=1.8" alt="">
+      <div class="brand-tx"><h1>${esc(S.clinic.name)}</h1><small>${esc(SPECIALTIES[S.clinic.specialty]||"")} · متابعة دقيقة</small></div></div>
+    <div class="head-actions">
+      <button class="bell-btn" aria-label="الرسائل" onclick="tab='messages';render()">${icon("bell")}${unread?`<span class="dot">${unread}</span>`:""}</button>
+      <button class="avatar-btn" aria-label="حسابي" onclick="tab='more';render()">${esc(String(S.clinic.doctorName||S.account.displayName||"؟").trim().charAt(0))}</button>
+    </div>
   </header>
   <main>${views[tab]()}</main>
   <nav>${[["today","الرئيسية","home"],["calendar","المواعيد","calendar"],["patients","الملفات","folder"],["messages","الرسائل","chat"],["more","حسابي","user"]].map(([k,v,ic])=>
