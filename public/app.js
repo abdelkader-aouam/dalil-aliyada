@@ -8,6 +8,19 @@ const SPECIALTIES = {generale:"طب عام",dentaire:"طب الأسنان",pedia
 const TYPES = {dentaire:["Consultation","Détartrage","Soin / Carie","Extraction","Prothèse","Orthodontie","Implant"],
  default:["Consultation","Contrôle","Suivi","Urgence","Bilan","Vaccination","Petite chirurgie"]};
 const STATUS = {scheduled:"مجدول",arrived:"وصل — كيتسنى",in_chair:"في الكرسي",done:"سالا",no_show:"ما جاش",cancelled:"ملغي",pending_online:"حجز أونلاين — كينتظر التأكيد"};
+
+const ICON_PATHS={
+home:'<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9h13v-9"/><path d="M10 19v-5h4v5"/>',
+calendar:'<rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h3M8 17.5h6"/>',
+folder:'<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="2.2"/><path d="M8.8 17c.7-1.2 1.8-1.8 3.2-1.8s2.5.6 3.2 1.8"/>',
+chat:'<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H9l-5 4z"/><path d="M8 8.5h8M8 12h5"/>',
+user:'<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5c.8-3 2.8-4.5 5.5-4.5s4.7 1.5 5.5 4.5"/><circle cx="17" cy="9.5" r="2.6"/><path d="M16.5 15c2 .2 3.4 1.5 4 4"/>',
+bell:'<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/><path d="M18.5 3.5v5M16 6h5"/>',
+users:'<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5c.8-3 2.8-4.5 5.5-4.5s4.7 1.5 5.5 4.5"/><circle cx="17" cy="9.5" r="2.6"/><path d="M16.5 15c2 .2 3.4 1.5 4 4"/>',
+clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+chev:'<path d="m14.5 5.5-6 6.5 6 6.5"/>',
+wa:'<path d="M12 3.5a8.5 8.5 0 0 0-7.3 12.8L3.5 20.5l4.3-1.1A8.5 8.5 0 1 0 12 3.5z"/><path d="M9 8.8c.3 2.6 3.6 5.9 6.2 6.2l1.3-1.6-2.3-1.1-1 .8c-.8-.5-1.6-1.3-2-2l.8-1L11 8z"/>'};
+const icon=(n,cls)=>`<svg class="ic ${cls||""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[n]||""}</svg>`;
 let S = null, tab = "today", calDate = today(), search = "", docFilter = "all";
 let token = localStorage.getItem("iyada-token") || "";
 
@@ -191,18 +204,36 @@ function viewToday(){
   const t=today(), list=S.appointments.filter(a=>a.date===t).sort((a,b)=>a.time.localeCompare(b.time));
   const waiting=list.filter(a=>a.status==="arrived"), chair=list.filter(a=>a.status==="in_chair");
   const pending=S.appointments.filter(a=>a.status==="pending_online");
-  const income=S.payments.filter(p=>p.date===t).reduce((a,p)=>a+ +p.amount,0);
-  const lastMsg=[...S.messages].sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+  const unread=S.messages.filter(m=>!m.isRead&&m.role!==(S.account.role==="reception"?"reception":"doctor")).length;
+  const next=list.find(a=>["scheduled","arrived","in_chair"].includes(a.status));
+  const dateAr=new Intl.DateTimeFormat("ar-MA",{weekday:"long",day:"numeric",month:"long",year:"numeric"}).format(new Date());
+  const service=(tabName,ic,title,sub,chip)=>`<button class="service" onclick="tab='${tabName}';render()">
+    <span class="service-ic">${icon(ic)}</span>
+    <span class="service-tx"><b>${title}</b><small>${sub}</small></span>
+    <span class="chip">${chip}</span><span class="service-chev">${icon("chev")}</span></button>`;
   return `
-  <div class="card" onclick="tab='messages';render()" style="cursor:pointer"><h2>💬 Messages — الطبيب والسكرتيرة</h2>
-    <p>${lastMsg?`<b>${esc(lastMsg.fromName)}:</b> ${esc(lastMsg.body)}`:"ما كاينة حتى رسالة"}</p>
-    <button class="small">كليكي وشوف المحادثة</button></div>
-  <div class="grid">
-    <div class="stat"><b>${list.length}</b>مواعيد اليوم</div>
-    <div class="stat"><b>${waiting.length}</b>في قاعة الانتظار</div>
-    <div class="stat"><b>${chair.length}</b>في الكرسي</div>
-    <div class="stat"><b>${money(income)}</b>مداخيل اليوم</div>
+  <div class="hero">
+    <span class="date-pill">${icon("calendar")}${esc(dateAr)}${S.clinic.address?" · "+esc(S.clinic.address):""}</span>
+    <h2 class="hero-title">شنو عندك <span>اليوم؟</span></h2>
+    <p class="hero-sub">مرحباً ${esc(S.account.displayName)}، نهارك منظم وجاهز</p>
+    ${S.clinic.isDemo?`<span class="demo-pill">مثال — بيانات للتجربة فقط</span>`:""}
   </div>
+  <div class="stat3">
+    <div class="stat-card">${icon("calendar")}<b>${list.length}</b><span>مواعيد اليوم</span><small>سالا ${list.filter(a=>a.status==="done").length}</small></div>
+    <div class="stat-card">${icon("users")}<b>${waiting.length}</b><span>مرضى كيتسناو</span><small><i class="dot-live"></i>في القاعة${chair.length?" · "+chair.length+" في الكرسي":""}</small></div>
+    <div class="stat-card">${icon("bell")}<b>${pending.length}</b><span>حجوزات جديدة</span><small><i class="dot-new"></i>جديدة</small></div>
+  </div>
+  <div class="services">
+    ${service("calendar","calendar","المواعيد والحجز","شوف، زيد ولا بدّل المواعيد","اليوم "+list.length)}
+    ${service("patients","folder","ملفات المرضى",canClinical()?"السجلات الطبية والمعلومات":"المواعيد والخلاص — التشخيص محجوب","+"+S.patients.length+" مريض")}
+    ${service("messages","wa","الرسائل والواتساب","تواصل سريع مع المرضى",unread?unread+" جديد":"حتى جديد")}
+  </div>
+  ${next?`<div class="next-card"><div class="next-tx"><small>الموعد الجاي</small><b>${esc(next.patientName)}</b>
+    <span>${icon("clock")} ${esc(next.time)} · ${esc(next.type)}${next.chair?" · "+esc(next.chair):""}</span></div>
+    ${next.patientId?`<button class="ghost" onclick="openPatient('${next.patientId}')">التفاصيل ${icon("chev")}</button>`
+      :`<button class="ghost" onclick="tab='calendar';render()">التفاصيل ${icon("chev")}</button>`}</div>`
+    :`<div class="next-card"><div class="next-tx"><small>الموعد الجاي</small><b>ما كاين حتى موعد جاي اليوم</b></div></div>`}
+  <button class="cta-gold" onclick="apptForm()"><span class="cta-plus">+</span> زيد موعد جديد</button>
   ${pending.length?`<div class="card"><h2>طلبات حجز أونلاين (${pending.length})</h2>${pending.map(a=>apptItem(a,true)).join("")}</div>`:""}
   <div class="card"><h2>قاعة الانتظار — وصل / كيتسنى / في الكرسي / سالا</h2>
     ${waiting.length?waiting.map(a=>apptItem(a)).join(""):`<p class="muted">حتى واحد ما كيتسنى دابا.</p>`}
@@ -251,7 +282,7 @@ function viewPatients(){
     <input placeholder="قلب بالاسم ولا الهاتف ولا رقم التغطية…" value="${esc(search)}" oninput="search=this.value;render(true)">
     ${list.map(p=>`<div class="item" onclick="openPatient('${p.id}')" style="cursor:pointer"><b>${esc(p.name)}</b>
       <span class="badge">${esc(p.insurer||"")}</span>${ageOf(p)?`<span class="badge">${ageOf(p)}</span>`:""}
-      ${canClinical()&&medicalAlerts(p).length?`<span class="badge warn">⚠ ${esc(medicalAlerts(p)[0])}</span>`:""}
+      ${canClinical()&&medicalAlerts(p).length?`<span class="badge warn">تنبيه: ${esc(medicalAlerts(p)[0])}</span>`:""}
       ${noShows(p.id)?`<span class="badge warn">ما جاش ${noShows(p.id)} مرة</span>`:""}
       <div class="muted">${esc(p.phone||"")} · المتبقي: ${money(remaining(p.id))}</div></div>`).join("")||`<p class="muted">ما لقينا حتى مريض.</p>`}</div>`;
 }
@@ -322,7 +353,7 @@ function openPatient(id){
   const cons=(S.consultations||[]).filter(x=>x.patientId===id).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   const rxs=(S.prescriptions||[]).filter(x=>x.patientId===id).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   modal(`<h2>${esc(p.name)} ${ageOf(p)?`<span class="badge">${ageOf(p)}</span>`:""}</h2>
-    ${canClinical()&&medicalAlerts(p).length?`<div class="redalert">⚠ ${medicalAlerts(p).map(esc).join(" · ")}</div>`:""}
+    ${canClinical()&&medicalAlerts(p).length?`<div class="redalert">تنبيه: ${medicalAlerts(p).map(esc).join(" · ")}</div>`:""}
     ${!canClinical()?`<div class="notice">السكرتيرة كتشوف غير المواعيد والخلاص — التشخيص محجوب.</div>`:""}
     <p><span class="badge">${esc(p.insurer||"")}</span> <span class="badge">${esc(p.insuranceNumber||"")}</span>
     ${p.allergies?`<span class="badge warn">حساسية: ${esc(p.allergies)}</span>`:""}</p>
@@ -521,7 +552,7 @@ async function ocrPaper(input){
 function viewMessages(){
   const msgs=[...S.messages].sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
   const myRole=S.account.role==="reception"?"reception":"doctor";
-  return `<div class="card"><h2>💬 Messages — الطبيب والسكرتيرة</h2>
+  return `<div class="card"><h2>الرسائل — الطبيب والسكرتيرة</h2>
     <div class="chatbox">${msgs.map(m=>`<div class="bubble ${m.role===myRole?"me":"them"}">
       <b>${esc(m.fromName)}</b><br>${esc(m.body)}
       <div class="muted" style="color:inherit;opacity:.75">${esc(String(m.createdAt||"").slice(11,16))} · ${m.isRead?"تقرات ✓ — محفوظة هنا":"جديدة"}
@@ -727,13 +758,13 @@ function render(keepFocus,preserveScroll){
   const views={today:viewToday,calendar:viewCalendar,patients:viewPatients,messages:viewMessages,more:viewMore};
   $("#app").innerHTML = `
   <header><img src="icon-192.png?v=1.8" alt="">
-    <div><h1>دليل العيادة</h1><small>${esc(S.clinic.name)} · ${esc(SPECIALTIES[S.clinic.specialty]||"")} · ${esc(S.account.displayName)}</small></div>
+    <div><h1>${esc(S.clinic.name)}</h1><small>${esc(SPECIALTIES[S.clinic.specialty]||"")}${S.clinic.doctorName?" · "+esc(S.clinic.doctorName):""} · متابعة دقيقة</small></div>
     <div class="sp"></div>
-    <button class="ghost small" onclick="tab='messages';render()">Messages${unread?" ("+unread+")":""}</button>
+    <button class="bell-btn" aria-label="الرسائل" onclick="tab='messages';render()">${icon("bell")}${unread?`<span class="dot">${unread}</span>`:""}</button>
   </header>
   <main>${views[tab]()}</main>
-  <nav>${[["today","اليوم"],["calendar","التقويم"],["patients","المرضى"],["messages","Messages"],["more","المزيد"]].map(([k,v])=>
-    `<button class="${tab===k?"on":""}" onclick="tab='${k}';render()">${v}${k==="messages"&&unread?`<span class="dot">${unread}</span>`:""}</button>`).join("")}</nav>`;
+  <nav>${[["today","الرئيسية","home"],["calendar","المواعيد","calendar"],["patients","الملفات","folder"],["messages","الرسائل","chat"],["more","حسابي","user"]].map(([k,v,ic])=>
+    `<button class="${tab===k?"on":""}" onclick="tab='${k}';render()">${icon(ic)}<span>${v}</span>${k==="messages"&&unread?`<span class="dot">${unread}</span>`:""}</button>`).join("")}</nav>`;
   if(preserveScroll) window.scrollTo(0,scrollY);
   if(keepFocus){ const inp=document.querySelector("main input"); if(inp){ inp.focus(); inp.setSelectionRange(inp.value.length,inp.value.length); } }
 }
@@ -742,7 +773,7 @@ function armLock(){
   clearTimeout(idleTimer);
   idleTimer=setTimeout(()=>{
     if(!S) return;
-    modal(`<h2>🔒 تقفل التطبيق</h2><p class="muted">قفل أوتوماتيك بعد 10 دقائق بلا خدمة، لحماية معلومات المرضى.</p>
+    modal(`<h2>تقفل التطبيق</h2><p class="muted">قفل أوتوماتيك بعد 10 دقائق بلا خدمة، لحماية معلومات المرضى.</p>
     <button class="big" onclick="closeModal();armLock()">حل القفل وكمل</button>
     <button class="big ghost" onclick="logout()">تسجيل الخروج</button>`);
   },10*60*1000);
