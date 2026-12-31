@@ -22,6 +22,10 @@ function isOwner(req) {
   return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(secret));
 }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+// صاحب التطبيق: المدير العام (أول حساب حقيقي)، ولا الحساب اللي سميتو في OWNER_USERNAME في env.
+// حساب العينة (demo) عمرو ما يكون صاحب التطبيق.
+const isAppOwner = a => !!a && !a.is_demo && (!!a.is_global_admin ||
+  (!!process.env.OWNER_USERNAME && String(a.username||"").toLowerCase() === String(process.env.OWNER_USERNAME).trim().toLowerCase()));
 const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (d, n) => { const x = new Date(d + "T12:00:00"); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
 
@@ -174,6 +178,7 @@ async function ensure(sql) {
     await sql`CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, account_id INT, created_at TIMESTAMPTZ DEFAULT now())`;
     await sql`CREATE TABLE IF NOT EXISTS clinic_data (clinic_id INT PRIMARY KEY, data JSONB)`;
     await sql`CREATE TABLE IF NOT EXISTS activation_codes (id SERIAL PRIMARY KEY, code_hash TEXT UNIQUE, expires_at TIMESTAMPTZ, used_by INT, used_at TIMESTAMPTZ, cancelled_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT now())`;
+    await sql`CREATE TABLE IF NOT EXISTS team_codes (id SERIAL PRIMARY KEY, clinic_id INT, role TEXT, code_hash TEXT UNIQUE, used_by INT, used_at TIMESTAMPTZ, cancelled_at TIMESTAMPTZ, expires_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT now())`;
   })();
   return ready;
 }
@@ -201,9 +206,9 @@ async function stateFor(sql, acc) {
   if (normalize(data, !!acc.is_demo)) await saveData(sql, acc.clinic_id, data);
   const team = await sql`SELECT id, username, display_name, role, status FROM accounts WHERE clinic_id=${acc.clinic_id} ORDER BY id`;
   let pending = [];
-  if (acc.is_global_admin) pending = await sql`SELECT a.id, a.display_name, a.username, c.name AS clinic_name, c.specialty FROM accounts a JOIN clinics c ON c.id=a.clinic_id WHERE a.status='pending' ORDER BY a.id`;
+  if (isAppOwner(acc)) pending = await sql`SELECT a.id, a.display_name, a.username, c.name AS clinic_name, c.specialty FROM accounts a JOIN clinics c ON c.id=a.clinic_id WHERE a.status='pending' ORDER BY a.id`;
   return { ok: true,
-    account: { id: acc.id, displayName: acc.display_name, username: acc.username, role: acc.role, clinicId: acc.clinic_id, isGlobalAdmin: !!acc.is_global_admin },
+    account: { id: acc.id, displayName: acc.display_name, username: acc.username, role: acc.role, clinicId: acc.clinic_id, isGlobalAdmin: !!acc.is_global_admin, isAppOwner: isAppOwner(acc) },
     clinic: { id: acc.clinic_id, name: acc.clinic_name, specialty: acc.specialty, doctorName: acc.doctor_name, phone: acc.clinic_phone, address: acc.address, googleReviewUrl: acc.google_review_url, reminderMonths: acc.reminder_months, isDemo: !!acc.is_demo },
     team, pending, ...filterForRole(data, acc.role) };
 }
@@ -219,7 +224,11 @@ module.exports = async (req, res) => {
     if (action === "ownercode") {
       // غير صاحب التطبيق (OWNER_SECRET في env) يقدر يولد كود تفعيل.
       // الكود كيبان مرة وحدة في الرد، وكيتحفظ غير الـhash ديالو.
-      if (!isOwner(req)) return send({ ok: false, error: "ممنوع" }, 403);
+      // السر في env، ولا صاحب التطبيق داخل بحسابو (الزر في التطبيق كيستعمل الجلسة)
+      if (!isOwner(req)) {
+        const acc0 = body.token ? await auth(sql, body.token) : null;
+        if (!isAppOwner(acc0)) return send({ ok: false, error: "ممنوع — غير صاحب التطبيق يقدر يصايب كود تفعيل" }, 403);
+      }
       // كود جديد كيلغي نيشان أي كود قديم ما تستعملش
       await sql`UPDATE activation_codes SET cancelled_at=now() WHERE used_at IS NULL AND cancelled_at IS NULL`;
       const code = "BC-" + crypto.randomBytes(8).toString("hex").toUpperCase().match(/.{4}/g).join("-");
@@ -281,6 +290,23 @@ module.exports = async (req, res) => {
         throw e;
       }
     }
+    if (action === "jointeam") {
+      // عضو فريق بكود من أدمين عيادتو: كيدخل غير لديك العيادة بالدور اللي اختارو الأدمين
+      const name = String(body.displayName || "").trim();
+      const username = String(body.username || "").trim().toLowerCase();
+      if (!name || !username || !String(body.password || "") || !String(body.teamCode || "").trim())
+        return send({ ok: false, error: "عمر الاسم واسم المستخدم وكلمة السر وكود الفريق" }, 400);
+      const exists = await sql`SELECT id FROM accounts WHERE username=${username}`;
+      if (exists.length) return send({ ok: false, error: "اسم المستخدم مستعمل" }, 400);
+      const claimed = await sql`UPDATE team_codes SET used_at=now() WHERE code_hash=${hashCode(body.teamCode)} AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > now() RETURNING id, clinic_id, role`;
+      if (!claimed.length) return send({ ok: false, error: "كود الفريق غلط، ولا تستعمل، ولا سالات الدقيقة ديالو. طلب كود جديد من أدمين العيادة" }, 400);
+      const salt = uid();
+      const a = await sql`INSERT INTO accounts (username, pass_hash, salt, display_name, role, clinic_id, status)
+        VALUES (${username}, ${hash(body.password, salt)}, ${salt}, ${name}, ${claimed[0].role || "reception"}, ${claimed[0].clinic_id}, 'approved') RETURNING id`;
+      await sql`UPDATE team_codes SET used_by=${a[0].id} WHERE id=${claimed[0].id}`;
+      const token = await makeSession(sql, a[0].id);
+      return send({ ...(await stateFor(sql, await auth(sql, token))), token });
+    }
     if (action === "login") {
       const rows = await sql`SELECT * FROM accounts WHERE username=${String(body.username || "").trim().toLowerCase()}`;
       const acc0 = rows[0];
@@ -317,7 +343,7 @@ module.exports = async (req, res) => {
     if (action === "getstate") return send(await stateFor(sql, acc));
     if (action === "logout") { await sql`DELETE FROM sessions WHERE token=${body.token}`; return send({ ok: true }); }
 
-    if (action === "approve" && acc.is_global_admin) {
+    if (action === "approve" && isAppOwner(acc)) {
       const rows = await sql`SELECT clinic_id FROM accounts WHERE id=${body.accountId}`;
       if (rows.length) {
         await sql`UPDATE accounts SET status=${body.approve ? "approved" : "blocked"} WHERE id=${body.accountId}`;
@@ -336,8 +362,17 @@ module.exports = async (req, res) => {
     }
     if (action === "teamremove" && acc.role === "admin") {
       await sql`DELETE FROM sessions WHERE account_id IN (SELECT id FROM accounts WHERE id=${body.accountId} AND clinic_id=${acc.clinic_id} AND id<>${acc.id})`;
-      await sql`DELETE FROM accounts WHERE id=${body.accountId} AND clinic_id=${acc.clinic_id} AND id<>${acc.id}`;
+      await sql`DELETE FROM accounts WHERE id=${body.accountId} AND clinic_id=${acc.clinic_id} AND id<>${acc.id} AND COALESCE(is_global_admin,FALSE)=FALSE`;
       return send(await stateFor(sql, acc));
+    }
+    if (action === "teamcode") {
+      // أدمين العيادة يولد كود دخول لفريقو بوحدو: مربوط بعيادتو، دقيقة، مرة وحدة، الجديد يلغي القديم
+      if (acc.role !== "admin" || acc.is_demo) return send({ ok: false, error: "غير أدمين العيادة يقدر يصايب كود للفريق" }, 403);
+      const role = ["reception","doctor","assistant","admin"].includes(body.role) ? body.role : "reception";
+      await sql`UPDATE team_codes SET cancelled_at=now() WHERE clinic_id=${acc.clinic_id} AND used_at IS NULL AND cancelled_at IS NULL`;
+      const code = "FT-" + crypto.randomBytes(8).toString("hex").toUpperCase().match(/.{4}/g).join("-");
+      await sql`INSERT INTO team_codes (clinic_id, role, code_hash, expires_at) VALUES (${acc.clinic_id}, ${role}, ${hashCode(code)}, now() + interval '60 seconds')`;
+      return send({ ok: true, code, role, expiresInSeconds: 60 });
     }
     if (action === "settings" && acc.role === "admin") {
       await sql`UPDATE clinics SET name=${body.name || acc.clinic_name}, specialty=${body.specialty || acc.specialty}, doctor_name=${body.doctorName || ""}, phone=${body.phone || ""}, address=${body.address || ""}, google_review_url=${body.googleReviewUrl || ""}, reminder_months=${body.reminderMonths || 6} WHERE id=${acc.clinic_id}`;
