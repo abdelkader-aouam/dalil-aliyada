@@ -67,7 +67,7 @@ const noShows=pid=>(S.appointments||[]).filter(a=>a.patientId===pid&&a.status===
 
 function loginView(msg){
   $("#app").innerHTML = `<main><div class="login">
-    <img class="hero" src="icon-512.png?v=1.7" alt="دليل العيادة — براند البارون">
+    <img class="hero" src="icon-512.png?v=1.8" alt="دليل العيادة — براند البارون">
     <h1>دليل العيادة</h1>
     <p class="muted">المواعيد، قاعة الانتظار، ملفات المرضى، الراديوات، وثائق CNSS وCNOPS، الحجز أونلاين والإحصائيات — كلشي في بلاصة وحدة، لأي عيادة.</p>
     ${msg?`<div class="err">${esc(msg)}</div>`:""}
@@ -86,9 +86,10 @@ function loginView(msg){
       <select id="su-spec">${Object.entries(SPECIALTIES).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select>
       <input id="su-user" placeholder="اسم المستخدم (اختياري)">
       <input id="su-pass" type="password" placeholder="كلمة السر">
+      <input id="su-code" placeholder="كود التفعيل من عند صاحب التطبيق" autocomplete="off">
       <label><input type="checkbox" id="su-consent" style="width:auto"> كنوافق على الشروط وحماية المعطيات (قانون 09-08)</label>
       <button class="big" onclick="signup()">حل الحساب</button>
-      <p class="muted">أول حساب هو المدير. الحسابات الجديدة كتنتظر موافقته.</p></div>
+      <p class="muted">تصايب عيادة حقيقية خاصو كود تفعيل من عند صاحب التطبيق. الكود كيسالي في دقيقة وحدة: عمّر المعلومات أولا، وطلب الكود ودخّلو في الآخر.</p></div>
     <div class="card"><h2>حجز موعد أونلاين</h2><div id="booking"></div></div>
     <p class="muted">أداة مستقلة لتسيير العيادات، ماشي جهة رسمية. البيانات الصحية حساسة: قبل البيع الواسع خاص تصريح CNDP ومراجعة قانون 09-08.</p>
   </div></main>`;
@@ -123,8 +124,7 @@ async function demoLogin(role){ try{ const j=await api({action:"demologin",role:
 async function login(){ try{ const j=await api({action:"login",username:$("#li-user").value,password:$("#li-pass").value}); token=j.token; localStorage.setItem("iyada-token",token); S=j; render(); }catch(e){ loginView(e.message); } }
 async function signup(){
   try{
-    const j=await api({action:"signup",displayName:$("#su-name").value,clinicName:$("#su-clinic").value,specialty:$("#su-spec").value,username:$("#su-user").value,password:$("#su-pass").value,consent:$("#su-consent").checked});
-    if(j.pending){ loginView(j.message); return; }
+    const j=await api({action:"signup",displayName:$("#su-name").value,clinicName:$("#su-clinic").value,specialty:$("#su-spec").value,username:$("#su-user").value,password:$("#su-pass").value,activationCode:$("#su-code").value,consent:$("#su-consent").checked});
     token=j.token; localStorage.setItem("iyada-token",token); S=j; render();
   }catch(e){ loginView(e.message); }
 }
@@ -663,7 +663,7 @@ function render(keepFocus,preserveScroll){
   const unread=S.messages.filter(m=>!m.isRead&&m.role!==(S.account.role==="reception"?"reception":"doctor")).length;
   const views={today:viewToday,calendar:viewCalendar,patients:viewPatients,messages:viewMessages,more:viewMore};
   $("#app").innerHTML = `
-  <header><img src="icon-192.png?v=1.7" alt="">
+  <header><img src="icon-192.png?v=1.8" alt="">
     <div><h1>دليل العيادة</h1><small>${esc(S.clinic.name)} · ${esc(SPECIALTIES[S.clinic.specialty]||"")} · ${esc(S.account.displayName)}</small></div>
     <div class="sp"></div>
     <button class="ghost small" onclick="tab='messages';render()">Messages${unread?" ("+unread+")":""}</button>
