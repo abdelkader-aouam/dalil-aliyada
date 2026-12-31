@@ -17,7 +17,37 @@ async function api(body){
   if(!j.ok) throw new Error(j.error||"وقع مشكل");
   return j;
 }
-async function act(kind,op,item){ S = await api({action:"act",kind,op,item}); render(); }
+const COLLECTIONS={patient:"patients",appointment:"appointments",work:"works",payment:"payments",expense:"expenses",document:"documents",message:"messages",family:"families",lab:"labOrders",consultation:"consultations",prescription:"prescriptions",stock:"stockItems",cashClosure:"cashClosures"};
+let toastTimer=null;
+function toast(msg,cls){
+  let el=document.querySelector("#toast");
+  if(!el){ el=document.createElement("div"); el.id="toast"; document.body.appendChild(el); }
+  el.className="toast show "+(cls||""); el.innerHTML=msg;
+  clearTimeout(toastTimer);
+  if(cls!=="busy") toastTimer=setTimeout(()=>{ el.className="toast"; },2600);
+}
+function optimistic(kind,op,item){
+  const coll=COLLECTIONS[kind]; if(!coll||!S||!Array.isArray(S[coll])) return false;
+  if(op==="add"){ S[coll]=[...S[coll],{...item,id:item.id||"tmp-"+Date.now()}]; return true; }
+  if(op==="update"){ let hit=false; S[coll]=S[coll].map(x=>x.id===item.id?(hit=true,{...x,...item}):x); return hit; }
+  if(op==="delete"){ S[coll]=S[coll].filter(x=>x.id!==item.id); return true; }
+  return false;
+}
+async function act(kind,op,item){
+  const snapshot=S?structuredClone(S):null;
+  const applied=optimistic(kind,op,item);
+  if(applied) render(false,true);
+  toast('<span class="spin"></span> كنسجل…',"busy");
+  try{
+    S = await api({action:"act",kind,op,item});
+    render(false,true);
+    toast("تسجل ✓","ok");
+  }catch(e){
+    if(snapshot){ S=snapshot; render(false,true); }
+    toast("ما تسجلش — عاود المحاولة","bad");
+    throw e;
+  }
+}
 function types(){ return TYPES[S.clinic.specialty] || TYPES.default; }
 function patient(id){ return (S.patients||[]).find(p=>p.id===id); }
 function remaining(pid){
@@ -37,7 +67,7 @@ const noShows=pid=>(S.appointments||[]).filter(a=>a.patientId===pid&&a.status===
 
 function loginView(msg){
   $("#app").innerHTML = `<main><div class="login">
-    <img class="hero" src="icon-512.png?v=1.6" alt="دليل العيادة — براند البارون">
+    <img class="hero" src="icon-512.png?v=1.7" alt="دليل العيادة — براند البارون">
     <h1>دليل العيادة</h1>
     <p class="muted">المواعيد، قاعة الانتظار، ملفات المرضى، الراديوات، وثائق CNSS وCNOPS، الحجز أونلاين والإحصائيات — كلشي في بلاصة وحدة، لأي عيادة.</p>
     ${msg?`<div class="err">${esc(msg)}</div>`:""}
@@ -157,14 +187,21 @@ function viewCalendar(){
   ${days.map(d=>{const l=S.appointments.filter(a=>a.date===d).sort((a,b)=>a.time.localeCompare(b.time));
     return `<div class="card"><h3>${d}${d===today()?" — اليوم":""} (${l.length})</h3>${l.length?l.map(a=>apptItem(a)).join(""):`<p class="muted">خاوي</p>`}</div>`}).join("")}`;
 }
-function apptForm(){
+function apptForm(patientId){
+  const sel=patientId?patient(patientId):null;
   modal(`<h2>موعد جديد</h2>
-    <label>المريض</label><select id="af-patient"><option value="">— زائر / جديد —</option>
-    ${S.patients.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>
-    <input id="af-name" placeholder="الاسم إلا كان زائر"><input id="af-phone" placeholder="الهاتف">
+    <label>المريض</label><select id="af-patient" onchange="apptPatientChanged()"><option value="">— زائر / جديد —</option>
+    ${S.patients.map(p=>`<option value="${p.id}" ${sel&&p.id===sel.id?"selected":""}>${esc(p.name)}</option>`).join("")}</select>
+    ${sel?`<div class="notice">الموعد غادي يتسجل لـ<b>${esc(sel.name)}</b> — المريض مختار بوحدو من الملف ديالو.</div>`:""}
+    <input id="af-name" placeholder="الاسم إلا كان زائر" value="${sel?esc(sel.name):""}" ${sel?"disabled":""}><input id="af-phone" placeholder="الهاتف" value="${sel?esc(sel.phone||""):""}" ${sel?"disabled":""}>
     <div class="row"><input id="af-date" type="date" value="${today()}"><input id="af-time" type="time" value="09:00"></div>
     <select id="af-type">${types().map(t=>`<option>${t}</option>`).join("")}</select>
     <div class="row"><button onclick="saveAppt()">حفظ الموعد</button><button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
+}
+function apptPatientChanged(){
+  const p=patient($("#af-patient").value);
+  $("#af-name").value=p?p.name:""; $("#af-name").disabled=!!p;
+  $("#af-phone").value=p?(p.phone||""):""; $("#af-phone").disabled=!!p;
 }
 async function saveAppt(){
   const p=patient($("#af-patient").value);
@@ -259,7 +296,7 @@ function openPatient(id){
     <div class="row">
       <button class="small ghost" onclick="patientForm(S.patients.find(x=>x.id==='${id}'))">عدّل</button>
       ${p.phone?`<a class="btn small ghost" target="_blank" href="${wa(p.phone,"السلام "+p.name)}">واتساب</a>`:""}
-      <button class="small ghost" onclick="apptForm()">+ موعد</button>
+      <button class="small ghost" onclick="apptForm('${id}')">+ موعد</button>
       <button class="small danger" onclick="if(confirm('تحذف المريض؟')){closeModal();act('patient','delete',{id:'${id}'})}">حذف</button>
     </div>
     ${canClinical()?`<h3>الكشف — علاش جا / التشخيص / شنو تدار</h3>
@@ -620,12 +657,13 @@ async function approve(id,ok){
 async function saveSettings(){
   try{ S=await api({action:"settings",name:$("#st-name").value,specialty:$("#st-spec").value,doctorName:$("#st-doctor").value,phone:$("#st-phone").value,address:$("#st-address").value,googleReviewUrl:$("#st-google").value}); render(); alert("تحفظات الإعدادات"); }catch(e){ err(e); }
 }
-function render(keepFocus){
+function render(keepFocus,preserveScroll){
   if(!S){ loginView(); return; }
+  const scrollY=preserveScroll?window.scrollY:0;
   const unread=S.messages.filter(m=>!m.isRead&&m.role!==(S.account.role==="reception"?"reception":"doctor")).length;
   const views={today:viewToday,calendar:viewCalendar,patients:viewPatients,messages:viewMessages,more:viewMore};
   $("#app").innerHTML = `
-  <header><img src="icon-192.png?v=1.6" alt="">
+  <header><img src="icon-192.png?v=1.7" alt="">
     <div><h1>دليل العيادة</h1><small>${esc(S.clinic.name)} · ${esc(SPECIALTIES[S.clinic.specialty]||"")} · ${esc(S.account.displayName)}</small></div>
     <div class="sp"></div>
     <button class="ghost small" onclick="tab='messages';render()">Messages${unread?" ("+unread+")":""}</button>
@@ -633,6 +671,7 @@ function render(keepFocus){
   <main>${views[tab]()}</main>
   <nav>${[["today","اليوم"],["calendar","التقويم"],["patients","المرضى"],["messages","Messages"],["more","المزيد"]].map(([k,v])=>
     `<button class="${tab===k?"on":""}" onclick="tab='${k}';render()">${v}${k==="messages"&&unread?`<span class="dot">${unread}</span>`:""}</button>`).join("")}</nav>`;
+  if(preserveScroll) window.scrollTo(0,scrollY);
   if(keepFocus){ const inp=document.querySelector("main input"); if(inp){ inp.focus(); inp.setSelectionRange(inp.value.length,inp.value.length); } }
 }
 let idleTimer=null;

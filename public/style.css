@@ -49,3 +49,10 @@ nav .dot{position:absolute;top:6px;inset-inline-end:calc(50% - 22px);background:
 /* لمس 48px + فوكس ذهبي واضح */
 button,.btn,nav a{min-height:48px}a.btn{display:inline-flex;align-items:center;justify-content:center}
 :focus-visible{outline:3px solid #d9a441;outline-offset:2px}
+
+/* إشعار التسجيل الفوري */
+.toast{position:fixed;bottom:96px;left:50%;transform:translate(-50%,16px);background:#17323a;color:#fff;padding:12px 20px;border-radius:14px;font-size:15px;font-weight:700;z-index:90;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;box-shadow:0 6px 20px rgba(10,40,48,.35);display:flex;align-items:center;gap:9px}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.ok{background:#177245}.toast.bad{background:#c0392b}
+.toast .spin{width:16px;height:16px;border:3px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:toastspin .7s linear infinite;flex:0 0 auto}
+@keyframes toastspin{to{transform:rotate(360deg)}}
