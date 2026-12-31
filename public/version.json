@@ -1,6 +1,6 @@
 {
-  "versionCode": 9,
-  "versionName": "1.8",
+  "versionCode": 10,
+  "versionName": "1.9",
   "apkUrl": "https://dalil-aliyada.vercel.app/dalil-aliyada.apk",
-  "notes": "Baron Clinique 1.8: تصايب عيادة حقيقية ولى خاصو كود تفعيل من عند صاحب التطبيق (كيسالي في دقيقة، مرة وحدة) — التجربة ببيانات مثال باقية مفتوحة"
+  "notes": "Baron Clinique 1.9: زر صايب كود تفعيل داخل التطبيق غير لصاحب التطبيق، صالح دقيقة وحدة"
 }

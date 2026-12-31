@@ -65,6 +65,34 @@ const ageOf=p=>{ if(!p.birthDate) return ""; const d=new Date(p.birthDate),n=new
 const medicalAlerts=p=>[p.allergies?"حساسية: "+p.allergies:"",p.chronic?"مرض مزمن: "+p.chronic:"",p.medications?"أدوية: "+p.medications:"",p.pregnant?"حامل":""].filter(Boolean);
 const noShows=pid=>(S.appointments||[]).filter(a=>a.patientId===pid&&a.status==="no_show").length;
 
+
+// ---------- كود التفعيل: غير صاحب التطبيق ----------
+let actCodeTimer=null;
+function ownerCodeCard(){
+  if(!(S.account&&S.account.isAppOwner)) return "";
+  return `<div class="card"><h2>كود تفعيل لكليان جديد</h2>
+  <p class="muted">ملي يتصل بيك كليان بغا يدخل، صايب ليه كود وصيفطو ليه وانت معاه على اتصال. الكود صالح غير دقيقة وحدة وكيستعمل مرة وحدة، وملي تصايب كود جديد القديم كيتلغى.</p>
+  <button class="big" onclick="makeActivationCode()">صايب كود تفعيل</button>
+  <div id="act-code-box"></div></div>`;
+}
+async function makeActivationCode(){
+  try{
+    const j=await api({action:"ownercode"});
+    let left=j.expiresInSeconds||60;
+    const box=document.querySelector("#act-code-box");
+    const msg="السلام، هادا كود التفعيل ديال Baron Clinique: CODE — صالح غير دقيقة وحدة، عمر المعلومات هي اللولة ودخلو في الآخر بسرعة.".replace("CODE",j.code);
+    box.innerHTML=`<p style="text-align:center;font-size:26px;font-weight:bold;letter-spacing:1px" dir="ltr">${esc(j.code)}</p>
+    <p class="muted" style="text-align:center" id="act-code-count"></p>
+    <div class="row"><button class="ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText('${j.code}');toast('تنسخ الكود ✓')">نسخ الكود</button>
+    <a class="btn ghost" style="text-align:center" target="_blank" href="https://wa.me/?text=${encodeURIComponent(msg)}">صيفط في واتساب</a></div>`;
+    clearInterval(actCodeTimer);
+    const tick=()=>{ const el=document.querySelector("#act-code-count"); if(!el){clearInterval(actCodeTimer);return;}
+      el.textContent=left>0?("الكود كيسالي في "+left+" ثانية — صيفطو دابا"):"سالى هاد الكود، صايب كود جديد";
+      if(left--<=0) clearInterval(actCodeTimer); };
+    tick(); actCodeTimer=setInterval(tick,1000);
+  }catch(e){ err(e); }
+}
+
 function loginView(msg){
   $("#app").innerHTML = `<main><div class="login">
     <img class="hero" src="icon-512.png?v=1.8" alt="دليل العيادة — براند البارون">
@@ -90,6 +118,12 @@ function loginView(msg){
       <label><input type="checkbox" id="su-consent" style="width:auto"> كنوافق على الشروط وحماية المعطيات (قانون 09-08)</label>
       <button class="big" onclick="signup()">حل الحساب</button>
       <p class="muted">تصايب عيادة حقيقية خاصو كود تفعيل من عند صاحب التطبيق. الكود كيسالي في دقيقة وحدة: عمّر المعلومات أولا، وطلب الكود ودخّلو في الآخر.</p></div>
+    <div class="card"><h2>عطاك أدمين العيادة كود فريق؟</h2>
+      <input id="jt-name" placeholder="الاسم الكامل"><input id="jt-user" placeholder="اسم المستخدم">
+      <input id="jt-pass" type="password" placeholder="كلمة السر">
+      <input id="jt-code" placeholder="كود الفريق من عند أدمين العيادة" autocomplete="off">
+      <button class="big" onclick="joinTeam()">دخل للفريق</button>
+      <p class="muted">الكود كيسالي في دقيقة وحدة: عمر المعلومات أولا، وطلب الكود ودخّلو في الآخر.</p></div>
     <div class="card"><h2>حجز موعد أونلاين</h2><div id="booking"></div></div>
     <p class="muted">أداة مستقلة لتسيير العيادات، ماشي جهة رسمية. البيانات الصحية حساسة: قبل البيع الواسع خاص تصريح CNDP ومراجعة قانون 09-08.</p>
   </div></main>`;
@@ -567,7 +601,13 @@ function viewMore(){
   <div class="card"><h2>الفريق</h2>
     ${S.team.map(m=>`<div class="item"><b>${esc(m.display_name)}</b> <span class="badge">${esc(m.role)}</span> <span class="muted">${esc(m.username)}</span>
     ${S.account.role==="admin"&&m.id!==S.account.id?`<button class="small danger" style="float:left" onclick="if(confirm('تحذف هاد العضو ويتقطع وصولو؟'))teamRemove(${m.id})">حذف</button>`:""}</div>`).join("")}
-    ${S.account.role==="admin"?`<button class="small ghost" onclick="teamForm()">+ عضو فريق</button>`:""}</div>
+    ${S.account.role==="admin"?`<button class="small ghost" onclick="teamForm()">+ عضو فريق</button>
+    <div style="margin-top:10px"><label>كود دخول لعضو فريق جديد (انت الأدمين، بلا ما ترجع لصاحب التطبيق)</label>
+    <div class="row"><select id="tc-role"><option value="reception">استقبال / سكرتيرة</option><option value="doctor">طبيب(ة)</option><option value="assistant">مساعد</option><option value="admin">مدير</option></select>
+    <button class="small" onclick="makeTeamCode()">صايب كود الفريق</button></div>
+    <p class="muted">الكود صالح غير دقيقة وحدة، كيستعمل مرة وحدة، وكيدخل العضو غير لعيادتك بالدور اللي اخترتي. صيفطو ليه وانت معاه على اتصال.</p>
+    <div id="team-code-box"></div></div>`:""}</div>
+  ${ownerCodeCard()}
   <div class="card"><h2>الإعدادات</h2>
     <label>اسم العيادة</label><input id="st-name" value="${esc(S.clinic.name)}">
     <label>التخصص</label><select id="st-spec">${Object.entries(SPECIALTIES).map(([k,v])=>`<option value="${k}" ${S.clinic.specialty===k?"selected":""}>${v}</option>`).join("")}</select>
@@ -647,6 +687,29 @@ function teamForm(){
 }
 async function teamAdd(){
   try{ S=await api({action:"teamadd",displayName:$("#tf-name").value,username:$("#tf-user").value,password:$("#tf-pass").value,role:$("#tf-role").value}); closeModal(); render(); }catch(e){ err(e); }
+}
+let teamCodeTimer=null;
+async function makeTeamCode(){
+  try{
+    const j=await api({action:"teamcode",role:$("#tc-role").value});
+    let left=j.expiresInSeconds||60;
+    const msg="السلام، هادا كود دخول الفريق ديال العيادة: "+j.code+" — صالح غير دقيقة وحدة، عمر المعلومات هي اللولة ودخلو في الآخر بسرعة.";
+    $("#team-code-box").innerHTML=`<p style="text-align:center;font-size:24px;font-weight:bold" dir="ltr">${esc(j.code)}</p>
+    <p class="muted" style="text-align:center" id="team-code-count"></p>
+    <div class="row"><button class="ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText('${j.code}');toast('تنسخ الكود ✓')">نسخ الكود</button>
+    <a class="btn ghost" style="text-align:center" target="_blank" href="https://wa.me/?text=${encodeURIComponent(msg)}">صيفط في واتساب</a></div>`;
+    clearInterval(teamCodeTimer);
+    const tick=()=>{const el=$("#team-code-count"); if(!el){clearInterval(teamCodeTimer);return;}
+      el.textContent=left>0?("الكود كيسالي في "+left+" ثانية — صيفطو دابا"):"سالى هاد الكود، صايب كود جديد";
+      if(left--<=0)clearInterval(teamCodeTimer);};
+    tick(); teamCodeTimer=setInterval(tick,1000);
+  }catch(e){ err(e); }
+}
+async function joinTeam(){
+  try{
+    const j=await api({action:"jointeam",displayName:$("#jt-name").value,username:$("#jt-user").value,password:$("#jt-pass").value,teamCode:$("#jt-code").value});
+    token=j.token; localStorage.setItem("iyada-token",token); S=j; render();
+  }catch(e){ loginView(e.message); }
 }
 async function teamRemove(id){
   try{ S=await api({action:"teamremove",accountId:id}); render(); }catch(e){ err(e); }
