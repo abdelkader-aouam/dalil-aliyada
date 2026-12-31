@@ -1,5 +1,5 @@
 "use strict";
-// فحوص الديزاين 2.0 — ثابتة، بلا قاعدة بيانات وبلا أسرار
+// فحوص الديزاين 2.1 كوبي الصورة — ثابتة، بلا قاعدة بيانات وبلا أسرار
 const fs = require("fs"), path = require("path"), assert = require("assert");
 const root = path.join(__dirname, "..");
 const app = fs.readFileSync(path.join(root, "public/app.js"), "utf8");
@@ -38,7 +38,9 @@ ok(app.includes("التشخيص محجوب"), "الواجهة كتوضح الح�
 ok(/60/.test(api) && app.includes("دقيقة وحدة"), "كود التفعيل دقيقة");
 
 // النسخة والأيقونات
-ok(version.versionName === "2.0" && version.versionCode === 10, "نسخة 2.0 بلا تبديل versionCode");
+ok(version.versionName === "2.1" && version.versionCode === 10, "نسخة 2.1 بلا تبديل versionCode");
+for (const s of ["avatar-btn","next-avatar","service-side","head-actions"]) ok(app.includes(s), "تركيبة الصورة ناقصة: "+s);
+ok(css.includes(".cta-plus{position:absolute"), "زر ذهبي بدائرة + بحال الصورة");
 for (const f of ["icon-192.png", "icon-512.png", "icon-maskable-512.png"])
   ok(fs.existsSync(path.join(root, "public", f)), "أيقونة موجودة: " + f);
 
