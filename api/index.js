@@ -432,7 +432,7 @@ module.exports = async (req, res) => {
       if (["clearDemo","restoreDemo"].includes(op) && acc.role !== "admin") return send({ ok: false, error: "بيانات المثال غير للمدير" }, 403);
       if (acc.role === "reception" && body.kind === "document" && (item.kind === "radio" || item.kind === "lab" || /ordonnance|وصفة|تحاليل|analyse|radio/i.test(String(item.title||"")))) return send({ ok: false, error: "الوثائق الطبية ماشي من صلاحيات السكرتيرة" }, 403);
       if (acc.role === "reception" && op === "delete" && ["patient","document","work","lab"].includes(body.kind)) return send({ ok: false, error: "الحذف ماشي من صلاحيات السكرتيرة" }, 403);
-      if (body.kind === "document" && ["add","update"].includes(op) && item.url !== undefined && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(String(item.url||""))) return send({ ok: false, error: "غير صور PNG/JPEG/WebP مسموحة" }, 400);
+      if (body.kind === "document" && ["add","update"].includes(op) && item.url !== undefined && !/^data:(image\/(png|jpeg|webp)|application\/pdf);base64,[A-Za-z0-9+/=]+$/.test(String(item.url||""))) return send({ ok: false, error: "غير صور PNG/JPEG/WebP ولا PDF مسموحين" }, 400);
       if (body.kind === "document" && String(item.url||"").length > 3000000) return send({ ok: false, error: "الصورة كبيرة بزاف" }, 413);
       if (body.kind === "patient" && acc.role === "reception") for (const f of ["allergies","chronic","medications","pregnant","notes","teeth"]) delete item[f];
       delete item.isDemo;
