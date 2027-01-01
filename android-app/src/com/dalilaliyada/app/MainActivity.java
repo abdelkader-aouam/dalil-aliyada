@@ -64,7 +64,8 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        web.clearCache(true);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(false);
@@ -158,6 +159,8 @@ public class MainActivity extends Activity {
             try {
                 HttpURLConnection c = (HttpURLConnection) new URL(VERSION_URL).openConnection();
                 c.setConnectTimeout(8000); c.setReadTimeout(8000);
+                c.setUseCaches(false);
+                c.setRequestProperty("Cache-Control", "no-cache");
                 BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
                 StringBuilder sb = new StringBuilder(); String line;
                 while ((line = r.readLine()) != null) sb.append(line);
