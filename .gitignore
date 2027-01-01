@@ -1,5 +1,7 @@
 node_modules/
 android-app/build/
-android-app/.keystore-pass
 *.keystore
+*.jks
+.keystore-pass
+*.idsig
 .env*
