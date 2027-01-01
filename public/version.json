@@ -1,6 +1,6 @@
 {
-  "versionCode": 11,
-  "versionName": "2.3",
+  "versionCode": 12,
+  "versionName": "2.4",
   "apkUrl": "https://dalil-aliyada.vercel.app/dalil-aliyada.apk",
-  "notes": "Baron Clinique 2.3: واجهة بيسي بسايدبار وجداول واسعة، الموبايل كيف ما هو"
+  "notes": "Baron Clinique 2.4: قاع أزرار المثال خدامة بمعلومات fake، والحفظ في المثال محلي فقط بلا مساس ببيانات ولا حسابات حقيقية"
 }

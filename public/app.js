@@ -23,6 +23,56 @@ search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>',
 wa:'<path d="M12 3.5a8.5 8.5 0 0 0-7.3 12.8L3.5 20.5l4.3-1.1A8.5 8.5 0 1 0 12 3.5z"/><path d="M9 8.8c.3 2.6 3.6 5.9 6.2 6.2l1.3-1.6-2.3-1.1-1 .8c-.8-.5-1.6-1.3-2-2l.8-1L11 8z"/>'};
 const icon=(n,cls)=>`<svg class="ic ${cls||""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[n]||""}</svg>`;
 let S = null, tab = "today", calDate = today(), search = "", docFilter = "all";
+// قاعدة الديمو: كل زر خدام بمعلومات fake واضحة، والحفظ/التعديل محلي في هاد الجهاز فقط —
+// حتى حاجة ما كتوصل للسيرفر، لا بيانات حقيقية لا حسابات حقيقية.
+const isDemo = () => !!(S && S.clinic && S.clinic.isDemo);
+let demoSeed = null;
+const DEMO_COLLS = ["patients","appointments","works","payments","expenses","documents","messages","families","labOrders","consultations","prescriptions","stockItems","cashClosures","auditLog"];
+function captureDemoSeed(){
+  if(!isDemo()){ demoSeed=null; return; }
+  docFilter="all"; search="";
+  demoSeed = {};
+  for(const k of DEMO_COLLS) demoSeed[k] = structuredClone(S[k]||[]);
+  if(S.account.role==="admin" && !(S.pending||[]).length)
+    S.pending = [{id:-1,clinic_name:"مثال — عيادة النور (fake)",display_name:"مثال — د. سارة",specialty:"generale"}];
+}
+function demoAct(kind,op,item){
+  const coll = COLLECTIONS[kind];
+  if(kind==="appointment" && ["add","update"].includes(op) && !["cancelled","no_show","done"].includes(item.status||"scheduled")){
+    const clash=(S.appointments||[]).find(a=>a.id!==item.id&&a.date===item.date&&a.time===item.time&&!["cancelled","no_show","done"].includes(a.status));
+    if(clash){ alert("تعارض: كاين موعد آخر في نفس الوقت ("+clash.time+" — "+clash.patientName+"). اختار وقت آخر."); return; }
+  }
+  if(op==="clearDemo"){ for(const k of DEMO_COLLS) S[k]=[]; }
+  else if(op==="restoreDemo"){ if(demoSeed) for(const k of DEMO_COLLS) S[k]=structuredClone(demoSeed[k]||[]); }
+  else if(coll){
+    if(!Array.isArray(S[coll])) S[coll]=[];
+    if(op==="add") S[coll]=[...S[coll],{...item,id:"demo-"+Date.now().toString(36)+Math.random().toString(36).slice(2,7),isDemo:true}];
+    else if(op==="update") S[coll]=S[coll].map(x=>x.id===item.id?{...x,...item}:x);
+    else if(op==="delete") S[coll]=S[coll].filter(x=>x.id!==item.id);
+  }
+  if(!["clearDemo","restoreDemo"].includes(op) && Array.isArray(S.auditLog))
+    S.auditLog=[{id:"demo-au-"+Date.now(),at:new Date().toISOString(),actor:S.account.displayName,role:S.account.role,
+      action:op==="add"?"زاد":op==="update"?"بدل":"مسح",kind,itemId:item.id||"",
+      label:item.name||item.patientName||item.title||item.body||""},...S.auditLog].slice(0,500);
+  render(false,true);
+  toast("تسجل في المثال ✓","ok");
+}
+async function copyText(t){
+  try{ await navigator.clipboard.writeText(t); toast("تنسخ ✓"); }
+  catch(e){ const ta=document.createElement("textarea"); ta.value=t; document.body.appendChild(ta);
+    ta.select(); try{document.execCommand("copy"); toast("تنسخ ✓");}catch(_){ toast("ما تنسخش — كتبو بيدك","bad"); } ta.remove(); }
+}
+const encArg = t => encodeURIComponent(String(t)).replace(/'/g,"%27");
+function demoWa(name,text){
+  modal(`<h2>رسالة واتساب — مثال fake</h2>
+  <p class="muted">في المثال ما كنصيفطو حتى رسالة لرقم حقيقي. هادي هي الرسالة اللي غادي توصل للمريض في العيادة الحقيقية:</p>
+  <div class="notice"><b>${esc(name)}</b><br>${esc(text)}</div>
+  <div class="row"><button onclick="copyText(decodeURIComponent('${encArg(text)}'))">نسخ الرسالة</button>
+  <button class="ghost" onclick="closeModal()">سد</button></div>`);
+}
+const waBtn = (phone,name,text,label,cls,style) => isDemo()
+  ? `<button class="${cls||"btn small ghost"}" ${style?`style="${style}"`:""} onclick="demoWa(decodeURIComponent('${encArg(name)}'),decodeURIComponent('${encArg(text)}'))">${label}</button>`
+  : `<a class="${cls||"btn small ghost"}" ${style?`style="${style}"`:""} target="_blank" href="${wa(phone,text)}">${label}</a>`;
 let token = localStorage.getItem("iyada-token") || "";
 
 async function api(body){
@@ -48,6 +98,7 @@ function optimistic(kind,op,item){
   return false;
 }
 async function act(kind,op,item){
+  if(isDemo()){ demoAct(kind,op,item); return; }
   const snapshot=S?structuredClone(S):null;
   const applied=optimistic(kind,op,item);
   if(applied) render(false,true);
@@ -83,21 +134,23 @@ const noShows=pid=>(S.appointments||[]).filter(a=>a.patientId===pid&&a.status===
 // ---------- كود التفعيل: غير صاحب التطبيق ----------
 let actCodeTimer=null;
 function ownerCodeCard(){
-  if(!(S.account&&S.account.isAppOwner)) return "";
-  return `<div class="card"><h2>كود تفعيل لكليان جديد</h2>
-  <p class="muted">ملي يتصل بيك كليان بغا يدخل، صايب ليه كود وصيفطو ليه وانت معاه على اتصال. الكود صالح 15 دقيقة وكيستعمل مرة وحدة، وملي تصايب كود جديد القديم كيتلغى.</p>
+  if(!(S.account&&(S.account.isAppOwner||(isDemo()&&S.account.role==="admin")))) return "";
+  return `<div class="card"><h2>كود تفعيل لكليان جديد${isDemo()?" — مثال fake":""}</h2>
+  <p class="muted">${isDemo()?"هكا كيبان عند صاحب التطبيق: كيصايب كود لكليان جديد. الكود هنا مثال fake وما كيفتح حتى حساب.":"ملي يتصل بيك كليان بغا يدخل، صايب ليه كود وصيفطو ليه وانت معاه على اتصال. الكود صالح 15 دقيقة وكيستعمل مرة وحدة، وملي تصايب كود جديد القديم كيتلغى."}</p>
   <button class="big" onclick="makeActivationCode()">صايب كود تفعيل</button>
   <div id="act-code-box"></div></div>`;
 }
 async function makeActivationCode(){
   try{
-    const j=await api({action:"ownercode"});
+    const j=isDemo()
+      ? {code:"BC-DEMO-"+Math.random().toString(36).slice(2,6).toUpperCase()+"-FAKE",expiresInSeconds:900}
+      : await api({action:"ownercode"});
     let left=j.expiresInSeconds||900;
     const box=document.querySelector("#act-code-box");
-    const msg="السلام، هادا كود التفعيل ديال Baron Clinique: CODE — صالح 15 دقيقة، عمر المعلومات هي اللولة ودخلو في الآخر.".replace("CODE",j.code);
+    const msg=(isDemo()?"مثال fake — ":"")+"السلام، هادا كود التفعيل ديال Baron Clinique: CODE — صالح 15 دقيقة، عمر المعلومات هي اللولة ودخلو في الآخر.".replace("CODE",j.code);
     box.innerHTML=`<p style="text-align:center;font-size:26px;font-weight:bold;letter-spacing:1px" dir="ltr">${esc(j.code)}</p>
     <p class="muted" style="text-align:center" id="act-code-count"></p>
-    <div class="row"><button class="ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText('${j.code}');toast('تنسخ الكود ✓')">نسخ الكود</button>
+    <div class="row"><button class="ghost" onclick="copyText('${j.code}')">نسخ الكود</button>
     <a class="btn ghost" style="text-align:center" target="_blank" href="https://wa.me/?text=${encodeURIComponent(msg)}">صيفط في واتساب</a></div>`;
     clearInterval(actCodeTimer);
     const tick=()=>{ const el=document.querySelector("#act-code-count"); if(!el){clearInterval(actCodeTimer);return;}
@@ -168,7 +221,7 @@ async function bookOnline(){
     $("#bk-msg").innerHTML = `<div class="notice">${esc(j.message)}</div>`;
   }catch(e){ $("#bk-msg").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
-async function demoLogin(role){ try{ const j=await api({action:"demologin",role:role||'doctor'}); token=j.token; localStorage.setItem("iyada-token",token); S=j; render(); }catch(e){ loginView(e.message); } }
+async function demoLogin(role){ try{ const j=await api({action:"demologin",role:role||'doctor'}); token=j.token; localStorage.setItem("iyada-token",token); S=j; captureDemoSeed(); render(); }catch(e){ loginView(e.message); } }
 async function login(){ try{ const j=await api({action:"login",username:$("#li-user").value,password:$("#li-pass").value}); token=j.token; localStorage.setItem("iyada-token",token); S=j; render(); }catch(e){ loginView(e.message); } }
 async function signup(){
   try{
@@ -176,7 +229,7 @@ async function signup(){
     token=j.token; localStorage.setItem("iyada-token",token); S=j; render();
   }catch(e){ loginView(e.message); }
 }
-async function logout(){ try{ await api({action:"logout"}); }catch(e){} token=""; localStorage.removeItem("iyada-token"); S=null; loginView(); }
+async function logout(){ if(!isDemo()){ try{ await api({action:"logout"}); }catch(e){} } token=""; localStorage.removeItem("iyada-token"); S=null; demoSeed=null; loginView(); }
 
 function apptItem(a, showDate){
   const wait = a.arrivedAt ? Math.max(0,Math.round((Date.now()-a.arrivedAt)/60000)) : null;
@@ -191,7 +244,7 @@ function apptItem(a, showDate){
       ${a.status==="arrived"?`<button class="small" onclick="setStatus('${a.id}','in_chair')">دخل للكرسي</button>`:""}
       ${a.status==="in_chair"?`<button class="small" onclick="setStatus('${a.id}','done')">سالا</button>`:""}
       ${a.patientId?`<button class="small ghost" onclick="openPatient('${a.patientId}')">الملف</button>`:""}
-      ${a.phone?`<a class="btn small ghost" target="_blank" href="${wa(a.phone,"السلام "+a.patientName+"، كنذكروك بالموعد ديالك في "+S.clinic.name+" نهار "+a.date+" مع "+a.time)}">واتساب</a>`:""}
+      ${a.phone?waBtn(a.phone,a.patientName,"السلام "+a.patientName+"، كنذكروك بالموعد ديالك في "+S.clinic.name+" نهار "+a.date+" مع "+a.time,"واتساب"):""}
     </div></div></div>`;
 }
 async function setStatus(id,status){
@@ -364,27 +417,31 @@ function patientForm(prefill){
     <div><label>رقم التغطية</label><input id="pf-insnum" value="${esc(p.insuranceNumber||"")}"></div></div>
     <div class="row"><div><label>تاريخ الولادة</label><input id="pf-birth" type="date" value="${esc(p.birthDate||"")}"></div>
     <div><label>رقم البطاقة الوطنية</label><input id="pf-cin" value="${esc(p.cin||"")}"></div></div>
-    <label>الحساسية</label><input id="pf-allergies" value="${esc(p.allergies||"")}">
+    ${canClinical()?`<label>الحساسية</label><input id="pf-allergies" value="${esc(p.allergies||"")}">
     <label>الأمراض المزمنة</label><input id="pf-chronic" value="${esc(p.chronic||"")}" placeholder="السكري، الضغط…">
     <label>الأدوية الحالية</label><input id="pf-meds" value="${esc(p.medications||"")}">
-    <label><input type="checkbox" id="pf-pregnant" style="width:auto" ${p.pregnant?"checked":""}> حامل</label>
+    <label><input type="checkbox" id="pf-pregnant" style="width:auto" ${p.pregnant?"checked":""}> حامل</label>`:""}
     <label>العائلة</label><select id="pf-family"><option value="">— بلا عائلة —</option>
       ${S.families.map(f=>`<option value="${f.id}" ${p.familyId===f.id?"selected":""}>${esc(f.name)}</option>`).join("")}</select>
-    <label>ملاحظات</label><textarea id="pf-notes">${esc(p.notes||"")}</textarea>
+    ${canClinical()?`<label>ملاحظات</label><textarea id="pf-notes">${esc(p.notes||"")}</textarea>`:""}
     <div class="row"><button onclick="savePatient('${p.id||""}')">حفظ المريض</button><button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
 }
 async function savePatient(id){
   const item={id:id||undefined,name:$("#pf-name").value,phone:$("#pf-phone").value,insurer:$("#pf-insurer").value,
     insuranceNumber:$("#pf-insnum").value,birthDate:$("#pf-birth").value,cin:$("#pf-cin").value,
-    allergies:$("#pf-allergies").value,chronic:$("#pf-chronic").value,medications:$("#pf-meds").value,pregnant:$("#pf-pregnant").checked,
-    familyId:$("#pf-family").value,notes:$("#pf-notes").value,
+    familyId:$("#pf-family").value,
     teeth:(patient(id)||{}).teeth||{}};
+  if(canClinical()) Object.assign(item,{allergies:$("#pf-allergies").value,chronic:$("#pf-chronic").value,
+    medications:$("#pf-meds").value,pregnant:$("#pf-pregnant").checked,notes:$("#pf-notes").value});
   if(!item.name.trim()) return alert("الاسم ضروري");
   try{ closeModal(); await act("patient",id?"update":"add",item); if(id) openPatient(id); }catch(e){ err(e); }
 }
 
+const isPdf = d => String(d.url||"").startsWith("data:application/pdf");
 function docFigure(d){
-  return `<figure><img src="${d.url}" alt="${esc(d.title)}" onclick="viewDoc('${d.id}')">
+  return `<figure>${isPdf(d)
+    ? `<button class="ghost" style="width:100%;min-height:90px" onclick="viewDoc('${d.id}')">PDF — ضغط باش تشوف</button>`
+    : `<img src="${d.url}" alt="${esc(d.title)}" onclick="viewDoc('${d.id}')">`}
     <figcaption>${esc(d.title)}<br><span class="muted">${esc((patient(d.patientId)||{}).name||"")}</span></figcaption></figure>`;
 }
 function viewDoc(id){
@@ -392,10 +449,12 @@ function viewDoc(id){
   const i=docs.findIndex(d=>d.id===id), d=docs[i]||S.documents.find(x=>x.id===id); if(!d) return;
   window._docList=docs.map(x=>x.id); window._docIdx=Math.max(0,i);
   modal(`<h2>${esc(d.title)}</h2><p class="muted">${esc((patient(d.patientId)||{}).name||"")} · ${esc(String(d.createdAt||"").slice(0,10))}</p>
-    <img src="${d.url}" style="width:100%;border-radius:14px;background:#10222b" id="doc-img">
+    ${isPdf(d)?`<p class="notice">ملف PDF — نزّلو باش تقراه كامل.</p>
+    <a class="btn big" style="text-align:center" href="${d.url}" download="${esc(d.title||"document.pdf")}">نزل الـPDF</a>`
+    :`<img src="${d.url}" style="width:100%;border-radius:14px;background:#10222b" id="doc-img">`}
     <div class="row" style="margin-top:10px">
       <button class="ghost" onclick="navDoc(-1)">السابق</button>
-      <button class="ghost" onclick="zoomDoc()">تكبير</button>
+      ${isPdf(d)?"":`<button class="ghost" onclick="zoomDoc()">تكبير</button>`}
       <button class="ghost" onclick="navDoc(1)">التالي</button>
       <button onclick="closeModal()">سد</button></div>`);
 }
@@ -407,7 +466,8 @@ function navDoc(step){
 function zoomDoc(){ const img=$("#doc-img"); img.style.transform=img.style.transform?"":"scale(1.8)"; img.style.transition="transform .2s"; }
 function openPatient(id){
   const p=patient(id); if(!p) return;
-  api({action:"auditview",patientId:id}).catch(()=>{});
+  if(isDemo()){ if(Array.isArray(S.auditLog)) S.auditLog=[{id:"demo-au-"+Date.now(),at:new Date().toISOString(),actor:S.account.displayName,role:S.account.role,action:"شاف ملف مريض",kind:"patient",itemId:id,label:p.name},...S.auditLog].slice(0,500); }
+  else api({action:"auditview",patientId:id}).catch(()=>{});
   const docs=S.documents.filter(d=>d.patientId===id);
   const radios=docs.filter(d=>d.kind==="radio"), other=docs.filter(d=>d.kind!=="radio");
   const works=S.works.filter(w=>w.patientId===id), pays=S.payments.filter(x=>x.patientId===id);
@@ -424,9 +484,9 @@ function openPatient(id){
     <p class="muted">الهاتف: ${esc(p.phone||"—")} · الولادة: ${esc(p.birthDate||"—")} · CIN: ${esc(p.cin||"—")}<br>${esc(p.notes||"")}</p>
     <div class="row">
       <button class="small ghost" onclick="patientForm(S.patients.find(x=>x.id==='${id}'))">عدّل</button>
-      ${p.phone?`<a class="btn small ghost" target="_blank" href="${wa(p.phone,"السلام "+p.name)}">واتساب</a>`:""}
+      ${p.phone?waBtn(p.phone,p.name,"السلام "+p.name,"واتساب"):""}
       <button class="small ghost" onclick="apptForm('${id}')">+ موعد</button>
-      <button class="small danger" onclick="if(confirm('تحذف المريض؟')){closeModal();act('patient','delete',{id:'${id}'})}">حذف</button>
+      ${S.account.role!=="reception"?`<button class="small danger" onclick="if(confirm('تحذف المريض؟')){closeModal();act('patient','delete',{id:'${id}'})}">حذف</button>`:""}
     </div>
     ${canClinical()?`<h3>الكشف — علاش جا / التشخيص / شنو تدار</h3>
     ${cons.map(x=>`<div class="item"><b>${esc(x.date)}</b> — ${esc(x.reason||"")}<div>التشخيص: <b>${esc(x.diagnosis||"")}</b></div><div class="muted">تدار: ${esc(x.done||"")} · ${esc(x.doctorName||"")}</div></div>`).join("")||`<p class="muted">ما كاين حتى كشف مسجل.</p>`}
@@ -439,14 +499,14 @@ function openPatient(id){
     <h3>الوثائق الجاهزة للطباعة A4</h3>
     <div class="row">${["CNSS","CNOPS","Devis","Facture","Certificat","Lettre","Assurance"].map(k=>`<button class="small ghost" onclick="printForm('${k}','${id}')">${k}</button>`).join("")}</div>
     <p class="muted">نماذج مساعدة كتعمر من ملف المريض، ماشي وثائق رسمية.</p>
-    ${isDental?`<h3>مخطط الأسنان</h3><div class="teeth">${teethNums.map(n=>`<button class="${(p.teeth||{})[n]||""}" onclick="cycleTooth('${id}',${n})">${n}</button>`).join("")}</div>
+    ${isDental&&canClinical()?`<h3>مخطط الأسنان</h3><div class="teeth">${teethNums.map(n=>`<button class="${(p.teeth||{})[n]||""}" onclick="cycleTooth('${id}',${n})">${n}</button>`).join("")}</div>
     <p class="muted">ضغط على السن: معالج ← تاج ← مفقود ← خاوي</p>`:""}
-    <h3>Radios (${radios.length})</h3>
-    ${radios.length?`<div class="docgrid">${radios.map(docFigure).join("")}</div>`:`<p class="muted">ما كاين حتى راديو.</p>`}
+    ${canClinical()?`<h3>Radios (${radios.length})</h3>
+    ${radios.length?`<div class="docgrid">${radios.map(docFigure).join("")}</div>`:`<p class="muted">ما كاين حتى راديو.</p>`}`:""}
     <h3>الوثائق والتحاليل (${other.length})</h3>
     ${other.length?`<div class="docgrid">${other.map(docFigure).join("")}</div>`:`<p class="muted">ما كاينة حتى وثيقة.</p>`}
     <label>زيد راديو / وثيقة / تحاليل لملف المريض</label>
-    <div class="row"><select id="up-kind"><option value="radio">Radio</option><option value="document">وثيقة</option><option value="lab">تحاليل</option></select>
+    <div class="row"><select id="up-kind">${canClinical()?`<option value="radio">Radio</option>`:""}<option value="document">وثيقة</option>${canClinical()?`<option value="lab">تحاليل</option>`:""}</select>
     <input type="file" accept="image/*,.pdf" onchange="uploadDoc(this,'${id}')"></div>
     <h3>الأعمال والدفعات — المتبقي: ${money(remaining(id))}</h3>
     ${works.map(w=>`<div class="item"><b>${esc(w.title)}</b> <span class="badge">${esc(w.status)}</span>
@@ -454,7 +514,7 @@ function openPatient(id){
     ${pays.map(x=>`<div class="item">قسط/دفعة ${money(x.amount)} <span class="muted">${esc(x.date)} · ${esc(x.method)} · ${esc(x.note||"")}</span>
       <button class="small ghost" style="float:left" onclick="printReceipt('${x.id}')">توصيل</button></div>`).join("")}
     <div class="row"><button class="small" onclick="workForm('${id}')">+ عمل</button>
-    <button class="small ghost" onclick="payForm('${id}')">+ دفعة</button></div>
+    ${canFinance()?`<button class="small ghost" onclick="payForm('${id}')">+ دفعة</button>`:""}</div>
     <h3>المواعيد</h3>${appts.slice(0,8).map(a=>apptItem(a,true)).join("")||`<p class="muted">ما كاين حتى موعد.</p>`}
     <button class="big ghost" onclick="closeModal()">سد الملف</button>`);
 }
@@ -543,7 +603,7 @@ function printRx(id){
   .meds{font-size:18px;line-height:2;white-space:pre-line;margin:30px 0}.sig{margin-top:50px;text-align:right}</style></head><body>
   <h1>${esc(c.name)}</h1><p>${esc(x.doctorName||c.doctorName||"")} — ${esc(SPECIALTIES[c.specialty]||"")}<br>${esc(c.address||"")} ${esc(c.phone||"")}</p>
   <h2>Ordonnance — ${esc(x.date)}</h2>
-  <p>Patient : <b>${esc(String(p.name||"").replace(/^مثال — /,""))}</b> ${ageOf(p)?"("+ageOf(p)+")":""}</p>
+  <p>Patient : <b>${esc(isDemo()?(p.name||""):String(p.name||"").replace(/^مثال — /,""))}</b> ${ageOf(p)?"("+ageOf(p)+")":""}</p>
   <div class="meds">${esc(x.items||"")}</div>
   <div class="sig">Signature du praticien<br>${x.signature?`<img src="${x.signature}" style="width:260px">`:""}</div>
   <script>window.print()<\/script></body></html>`);
@@ -556,7 +616,7 @@ function printReceipt(payId){
   w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Reçu</title>
   <style>body{font-family:Arial;padding:40px;color:#17323a}h1{color:#0a5c66}table{width:100%;border-collapse:collapse}td{border:1px solid #bcd4d9;padding:10px}</style></head><body>
   <h1>${esc(c.name)}</h1><h2>Reçu de paiement — توصيل خلاص</h2>
-  <table><tr><td>Patient</td><td><b>${esc(String(p.name||"").replace(/^مثال — /,""))}</b></td></tr>
+  <table><tr><td>Patient</td><td><b>${esc(isDemo()?(p.name||""):String(p.name||"").replace(/^مثال — /,""))}</b></td></tr>
   <tr><td>Date</td><td>${esc(x.date)}</td></tr><tr><td>Montant reçu</td><td><b>${money(x.amount)}</b></td></tr>
   <tr><td>Mode</td><td>${esc(x.method||"")}</td></tr>
   <tr><td>Reste à payer</td><td>${money(Math.max(0,remaining(x.patientId)))}</td></tr></table>
@@ -572,7 +632,7 @@ function printForm(kind,pid){
   .sig{margin-top:70px;display:flex;justify-content:space-between}</style></head><body>
   <h1>${esc(c.name)}</h1><p>${esc(c.doctorName||"")} — ${esc(SPECIALTIES[c.specialty]||"")}<br>${esc(c.address||"")} ${esc(c.phone||"")}</p>
   <h2>${{CNSS:"Feuille de soins CNSS",CNOPS:"Feuille de soins CNOPS",Certificat:"Certificat médical",Lettre:"Lettre à un confrère",Assurance:"Feuille d'assurance"}[kind]||kind}</h2>
-  <table><tr><td>Patient</td><td><b>${esc(p.name.replace(/^مثال — /,""))}</b></td></tr>
+  <table><tr><td>Patient</td><td><b>${esc(isDemo()?p.name:p.name.replace(/^مثال — /,""))}</b></td></tr>
   <tr><td>Téléphone</td><td>${esc(p.phone||"")}</td></tr>
   <tr><td>Couverture</td><td>${esc(p.insurer||"")} — ${esc(p.insuranceNumber||"")}</td></tr>
   <tr><td>CIN</td><td>${esc(p.cin||"")}</td></tr>
@@ -665,29 +725,29 @@ function viewMore(){
       ${low?`<span class="badge warn">قرب يسالي</span>`:""}
       <button class="small ghost" style="float:left" onclick="stockAdjust('${x.id}')">زيد/نقص</button></div>`}).join("")||`<p class="muted">ما كاينة حتى مادة.</p>`}</div>`:""}
   <div class="card"><h2>الوثائق والراديوات (${S.documents.length})</h2>
-    <div class="row">${[["all","الكل"],["radio","Radios"],["document","وثائق"],["lab","تحاليل"]].map(([k,v])=>
+    <div class="row">${(canClinical()?[["all","الكل"],["radio","Radios"],["document","وثائق"],["lab","تحاليل"]]:[["all","الكل"],["document","وثائق"]]).map(([k,v])=>
       `<button class="small ${docFilter===k?"":"ghost"}" onclick="docFilter='${k}';render()">${v}</button>`).join("")}</div>
     <div class="docgrid" style="margin-top:10px">${docs.map(docFigure).join("")||`<p class="muted">خاوي</p>`}</div></div>
   <div class="card"><h2>تذكيرات واتساب — مواعيد غدا (${tomorrow.length})</h2>
     ${tomorrow.map(a=>`<div class="item"><b>${esc(a.patientName)}</b> <span class="muted">${esc(a.time)} · ${esc(a.type)}</span>
-      ${a.phone?`<a class="btn small ghost" style="float:left" target="_blank" href="${wa(a.phone,"السلام "+a.patientName+"، كنذكروك بالموعد ديالك غدا في "+S.clinic.name+" مع "+a.time+". مرحبا بيك")}">صيفط تذكير</a>`:""}</div>`).join("")||`<p class="muted">ما كاين حتى موعد غدا.</p>`}
+      ${a.phone?waBtn(a.phone,a.patientName,"السلام "+a.patientName+"، كنذكروك بالموعد ديالك غدا في "+S.clinic.name+" مع "+a.time+". مرحبا بيك","صيفط تذكير","btn small ghost","float:left"):""}</div>`).join("")||`<p class="muted">ما كاين حتى موعد غدا.</p>`}
     <p class="muted">التذكير كيتصيفط بيدك من واتساب، بلا خدمة مدفوعة.</p></div>
   <div class="card"><h2>العائلات <button class="small" style="float:left" onclick="familyForm()">+ عائلة</button></h2>
     ${S.families.map(f=>{const adv=S.payments.filter(p=>p.familyId===f.id).reduce((a,p)=>a+ +p.amount,0);
       const members=S.patients.filter(p=>p.familyId===f.id);
       return `<div class="item"><b>${esc(f.name)}</b><div class="muted">${members.map(m=>esc(m.name)).join("، ")||"حتى عضو"} · Avance: ${money(adv)}</div></div>`}).join("")||`<p class="muted">ما كاينة حتى عائلة.</p>`}</div>
-  <div class="card"><h2>المختبر / الشركاء ${late.length?`<span class="badge warn">${late.length} متأخر</span>`:""}
+  ${canClinical()?`<div class="card"><h2>المختبر / الشركاء ${late.length?`<span class="badge warn">${late.length} متأخر</span>`:""}
     <button class="small" style="float:left" onclick="labForm()">+ طلب</button></h2>
     ${S.labOrders.map(l=>`<div class="item"><b>${esc(l.title)}</b> <span class="badge ${!l.returnedDate&&l.expectedDate<today()?"warn":l.returnedDate?"ok":""}">${l.returnedDate?"رجع "+esc(l.returnedDate):"كينتظر — "+esc(l.expectedDate)}</span>
       <div class="muted">${esc(l.patientName||"")} · ${esc(l.partner||"")} · خرج ${esc(l.sentDate)} · ${money(l.cost)}</div>
-      ${!l.returnedDate?`<button class="small ghost" onclick="labReturn('${l.id}')">تسجل الرجوع اليوم</button>`:""}</div>`).join("")||`<p class="muted">ما كاين حتى طلب.</p>`}</div>
+      ${!l.returnedDate?`<button class="small ghost" onclick="labReturn('${l.id}')">تسجل الرجوع اليوم</button>`:""}</div>`).join("")||`<p class="muted">ما كاين حتى طلب.</p>`}</div>`:""}
   <div class="card"><h2>الإحصائيات — 6 أشهر</h2>
     <div class="grid"><div class="stat"><b>${money(months.reduce((a,m)=>a+income(m),0))}</b>المداخيل</div>
     <div class="stat"><b>${money(months.reduce((a,m)=>a+expense(m),0))}</b>المصاريف</div>
     <div class="stat"><b>${money(months.reduce((a,m)=>a+income(m)-expense(m),0))}</b>الربح الصافي</div>
     <div class="stat"><b>${S.patients.length}</b>المرضى</div></div>
     <div class="bar" style="margin:18px 0 26px">${months.map(m=>`<div style="height:${Math.max(4,income(m)/max*120)}px"><span>${m.slice(5)}</span></div>`).join("")}</div>
-    <button class="small ghost" onclick="expenseForm()">+ مصروف</button>
+    ${canFinance()?`<button class="small ghost" onclick="expenseForm()">+ مصروف</button>`:""}
     ${S.expenses.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,6).map(e=>`<div class="item">${esc(e.title)} <span class="muted">${esc(e.date)} · ${esc(e.category)}</span> <b style="float:left">${money(e.amount)}</b></div>`).join("")}</div>
   ${S.pending&&S.pending.length?`<div class="card"><h2>طلبات حسابات كتنتظر الموافقة</h2>
     ${S.pending.map(p=>`<div class="item"><b>${esc(p.clinic_name)}</b> <span class="muted">${esc(p.display_name)} · ${esc(SPECIALTIES[p.specialty]||p.specialty)}</span>
@@ -695,7 +755,7 @@ function viewMore(){
     <button class="small danger" onclick="approve(${p.id},false)">رفض</button></div></div>`).join("")}</div>`:""}
   <div class="card"><h2>الفريق</h2>
     ${S.team.map(m=>`<div class="item"><b>${esc(m.display_name)}</b> <span class="badge">${esc(m.role)}</span> <span class="muted">${esc(m.username)}</span>
-    ${S.account.role==="admin"&&m.id!==S.account.id?`<button class="small danger" style="float:left" onclick="if(confirm('تحذف هاد العضو ويتقطع وصولو؟'))teamRemove(${m.id})">حذف</button>`:""}</div>`).join("")}
+    ${S.account.role==="admin"&&m.id!==S.account.id?`<button class="small danger" style="float:left" onclick="if(confirm('تحذف هاد العضو ويتقطع وصولو؟'))teamRemove('${m.id}')">حذف</button>`:""}</div>`).join("")}
     ${S.account.role==="admin"?`<button class="small ghost" onclick="teamForm()">+ عضو فريق</button>
     <div style="margin-top:10px"><label>كود دخول لعضو فريق جديد (انت الأدمين، بلا ما ترجع لصاحب التطبيق)</label>
     <div class="row"><select id="tc-role"><option value="reception">استقبال / سكرتيرة</option><option value="doctor">طبيب(ة)</option><option value="assistant">مساعد</option><option value="admin">مدير</option></select>
@@ -710,10 +770,12 @@ function viewMore(){
     <label>الهاتف</label><input id="st-phone" value="${esc(S.clinic.phone||"")}">
     <label>العنوان</label><input id="st-address" value="${esc(S.clinic.address||"")}">
     <label>رابط تقييم Google</label><input id="st-google" value="${esc(S.clinic.googleReviewUrl||"")}">
-    ${S.account.role==="admin"?`<button onclick="saveSettings()">حفظ الإعدادات</button>`:`<p class="muted">الإعدادات غير للمدير.</p>`}
+    ${S.account.role==="admin"||isDemo()?`<button onclick="saveSettings()">حفظ الإعدادات${isDemo()?" — في المثال":""}</button>`:`<p class="muted">الإعدادات غير للمدير.</p>`}
+    ${S.clinic.googleReviewUrl?`<div class="row" style="margin-top:8px"><a class="btn ghost" style="text-align:center" target="_blank" href="${esc(S.clinic.googleReviewUrl)}">فتح رابط تقييم Google</a>
+    <button class="ghost" onclick="copyText(decodeURIComponent('${encArg(S.clinic.googleReviewUrl)}'))">نسخ الرابط</button></div>`:""}
     <hr>
-    <div class="row"><button class="ghost" onclick="if(confirm('تحذف بيانات المثال؟'))act('patient','clearDemo',{})">حذف الأمثلة</button>
-    <button class="ghost" onclick="act('patient','restoreDemo',{})">رجع الأمثلة</button></div>
+    ${S.account.role==="admin"||isDemo()?`<div class="row"><button class="ghost" onclick="if(confirm('تحذف بيانات المثال؟'))act('patient','clearDemo',{})">حذف الأمثلة</button>
+    <button class="ghost" onclick="act('patient','restoreDemo',{})">رجع الأمثلة</button></div>`:""}
     <p class="muted">بيانات صحية حساسة: كل عيادة كتشوف غير بياناتها، السكرتيرة ما كتشوفش التشخيص، وميساجات واتساب بلا مرض. القفل الأوتوماتيك بعد 10 دقائق خمول. قبل البيع الواسع خاص CNDP وقانون 09-08 وذكر مكان السيرفر — هادشي من بعد بقرار مول التطبيق.</p>
     ${["admin","doctor"].includes(S.account.role)?`<div class="row"><button class="ghost" onclick="downloadBackup()">نسخة احتياطية — نزل البيانات</button></div>
     <h3>سجل التدقيق — شكون شاف ولا بدل</h3>
@@ -733,6 +795,7 @@ function stockForm(){
   <div class="row"><button onclick="saveStock()">حفظ</button><button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
 }
 async function saveStock(){
+  if(!$("#sf-name").value.trim()) return alert("كتب اسم المادة");
   try{ closeModal(); await act("stock","add",{name:$("#sf-name").value,qty:+$("#sf-qty").value||0,unit:$("#sf-unit").value,lowAt:+$("#sf-low").value||0,expiry:$("#sf-expiry").value}); }catch(e){ err(e); }
 }
 async function stockAdjust(id){
@@ -742,7 +805,10 @@ async function stockAdjust(id){
 }
 async function downloadBackup(){
   try{
-    const j=await api({action:"backup"});
+    const j=isDemo()
+      ? {ok:true,exportedAt:new Date().toISOString(),clinic:S.clinic.name+" — مثال fake",
+         data:Object.fromEntries(DEMO_COLLS.map(k=>[k,S[k]||[]]))}
+      : await api({action:"backup"});
     const blob=new Blob([JSON.stringify(j,null,2)],{type:"application/json"});
     const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
     a.download="dalil-aliyada-backup-"+today()+".json"; a.click();
@@ -761,6 +827,7 @@ function labForm(){
 }
 async function saveLab(){
   const p=patient($("#lf-patient").value);
+  if(!p) return alert("زيد مريض هو اللول، عاد صايب طلب المختبر");
   try{ closeModal(); await act("lab","add",{patientId:p.id,patientName:p.name,title:$("#lf-title").value,partner:$("#lf-partner").value,cost:+$("#lf-cost").value||0,sentDate:today(),expectedDate:$("#lf-exp").value,returnedDate:""}); }catch(e){ err(e); }
 }
 async function labReturn(id){
@@ -776,22 +843,33 @@ function expenseForm(){
 }
 function teamForm(){
   modal(`<h2>عضو فريق جديد</h2><input id="tf-name" placeholder="الاسم"><input id="tf-user" placeholder="اسم المستخدم">
-  <input id="tf-pass" placeholder="كلمة السر"><select id="tf-role"><option value="reception">استقبال / سكرتيرة</option>
+  <input id="tf-pass" type="password" placeholder="كلمة السر"><select id="tf-role"><option value="reception">استقبال / سكرتيرة</option>
   <option value="doctor">طبيب(ة)</option><option value="assistant">مساعد</option><option value="admin">مدير</option></select>
   <div class="row"><button onclick="teamAdd()">زيد العضو</button><button class="ghost" onclick="closeModal()">إلغاء</button></div>`);
 }
 async function teamAdd(){
-  try{ S=await api({action:"teamadd",displayName:$("#tf-name").value,username:$("#tf-user").value,password:$("#tf-pass").value,role:$("#tf-role").value}); closeModal(); render(); }catch(e){ err(e); }
+  try{
+    if(isDemo()){
+      const name=$("#tf-name").value.trim(), user=$("#tf-user").value.trim();
+      if(!name||!user||$("#tf-pass").value.length<8) return alert("عمر الاسم واسم المستخدم وكلمة سر 8 حروف على الأقل");
+      if(S.team.some(m=>m.username===user)) return alert("اسم المستخدم مستعمل");
+      S.team=[...S.team,{id:"demo-team-"+Date.now(),username:user,display_name:"مثال — "+name,role:$("#tf-role").value,status:"approved"}];
+      closeModal(); render(); toast("تزاد العضو في المثال ✓ — حتى حساب حقيقي ما تصايب","ok"); return;
+    }
+    S=await api({action:"teamadd",displayName:$("#tf-name").value,username:$("#tf-user").value,password:$("#tf-pass").value,role:$("#tf-role").value}); closeModal(); render();
+  }catch(e){ err(e); }
 }
 let teamCodeTimer=null;
 async function makeTeamCode(){
   try{
-    const j=await api({action:"teamcode",role:$("#tc-role").value});
+    const j=isDemo()
+      ? {code:"FT-DEMO-"+Math.random().toString(36).slice(2,6).toUpperCase()+"-FAKE",expiresInSeconds:900}
+      : await api({action:"teamcode",role:$("#tc-role").value});
     let left=j.expiresInSeconds||900;
-    const msg="السلام، هادا كود دخول الفريق ديال العيادة: "+j.code+" — صالح 15 دقيقة، عمر المعلومات هي اللولة ودخلو في الآخر.";
+    const msg=(isDemo()?"مثال fake — ":"")+"السلام، هادا كود دخول الفريق ديال العيادة: "+j.code+" — صالح 15 دقيقة، عمر المعلومات هي اللولة ودخلو في الآخر.";
     $("#team-code-box").innerHTML=`<p style="text-align:center;font-size:24px;font-weight:bold" dir="ltr">${esc(j.code)}</p>
     <p class="muted" style="text-align:center" id="team-code-count"></p>
-    <div class="row"><button class="ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText('${j.code}');toast('تنسخ الكود ✓')">نسخ الكود</button>
+    <div class="row"><button class="ghost" onclick="copyText('${j.code}')">نسخ الكود</button>
     <a class="btn ghost" style="text-align:center" target="_blank" href="https://wa.me/?text=${encodeURIComponent(msg)}">صيفط في واتساب</a></div>`;
     clearInterval(teamCodeTimer);
     const tick=()=>{const el=$("#team-code-count"); if(!el){clearInterval(teamCodeTimer);return;}
@@ -807,13 +885,25 @@ async function joinTeam(){
   }catch(e){ loginView(e.message); }
 }
 async function teamRemove(id){
-  try{ S=await api({action:"teamremove",accountId:id}); render(); }catch(e){ err(e); }
+  try{
+    if(isDemo()){ S.team=S.team.filter(m=>String(m.id)!==String(id)); render(); toast("تحذف العضو من المثال ✓","ok"); return; }
+    S=await api({action:"teamremove",accountId:+id}); render();
+  }catch(e){ err(e); }
 }
 async function approve(id,ok){
-  try{ S=await api({action:"approve",accountId:id,approve:ok}); render(); }catch(e){ err(e); }
+  try{
+    if(isDemo()){ S.pending=(S.pending||[]).filter(p=>String(p.id)!==String(id)); render();
+      toast(ok?"توافق على الطلب في المثال ✓":"ترفض الطلب في المثال ✓","ok"); return; }
+    S=await api({action:"approve",accountId:id,approve:ok}); render();
+  }catch(e){ err(e); }
 }
 async function saveSettings(){
-  try{ S=await api({action:"settings",name:$("#st-name").value,specialty:$("#st-spec").value,doctorName:$("#st-doctor").value,phone:$("#st-phone").value,address:$("#st-address").value,googleReviewUrl:$("#st-google").value}); render(); alert("تحفظات الإعدادات"); }catch(e){ err(e); }
+  try{
+    const vals={name:$("#st-name").value,specialty:$("#st-spec").value,doctorName:$("#st-doctor").value,phone:$("#st-phone").value,address:$("#st-address").value,googleReviewUrl:$("#st-google").value};
+    if(vals.googleReviewUrl&&!/^https:\/\//i.test(vals.googleReviewUrl)) return alert("رابط Google خاصو يبدا بـhttps");
+    if(isDemo()){ Object.assign(S.clinic,vals); render(); toast("تحفظات الإعدادات في المثال ✓","ok"); return; }
+    S=await api({action:"settings",...vals}); render(); alert("تحفظات الإعدادات");
+  }catch(e){ err(e); }
 }
 function render(keepFocus,preserveScroll){
   if(!S){ loginView(); return; }
@@ -848,7 +938,7 @@ function armLock(){
 ["click","keydown","touchstart"].forEach(ev=>document.addEventListener(ev,()=>{ if(S) armLock(); },{passive:true}));
 (async()=>{
   if(token){
-    try{ S=await api({action:"getstate"}); render(); armLock(); return; }
+    try{ S=await api({action:"getstate"}); captureDemoSeed(); render(); armLock(); return; }
     catch(e){ token=""; localStorage.removeItem("iyada-token"); }
   }
   loginView();
