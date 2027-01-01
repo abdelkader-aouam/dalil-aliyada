@@ -34,11 +34,11 @@ for (const v of ["viewToday", "viewCalendar", "viewPatients", "viewMessages", "v
 ok(api.includes('role === "reception"') && api.includes("d.consultations = []"), "الخادم كيحجب الكشوفات على الاستقبال");
 ok(app.includes("التشخيص محجوب"), "الواجهة كتوضح الحجب");
 
-// كود التفعيل باقي دقيقة وحدة
-ok(/60/.test(api) && app.includes("دقيقة وحدة"), "كود التفعيل دقيقة");
+// كود التفعيل 15 دقيقة
+ok(api.includes("15*60") && app.includes("15 دقيقة"), "كود التفعيل 15 دقيقة");
 
 // النسخة والأيقونات
-ok(version.versionName === "2.1" && version.versionCode === 11, "نسخة 2.1 بـversionCode 11");
+ok(version.versionName === "2.2" && version.versionCode === 11, "نسخة 2.2 بـversionCode 11");
 for (const s of ["avatar-btn","next-avatar","service-side","head-actions"]) ok(app.includes(s), "تركيبة الصورة ناقصة: "+s);
 ok(css.includes(".cta-plus{position:absolute"), "زر ذهبي بدائرة + بحال الصورة");
 for (const f of ["icon-192.png", "icon-512.png", "icon-maskable-512.png"])

@@ -1,13 +1,13 @@
 {
   "name": "dalil-aliyada",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/design-tests.js"
+    "test": "node tests/design-tests.js && node tests/security-tests.js"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2"
