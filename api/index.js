@@ -190,6 +190,11 @@ async function ensure(sql) {
     await sql`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`;
     await sql`CREATE TABLE IF NOT EXISTS login_attempts (username TEXT PRIMARY KEY, fails INT DEFAULT 0, locked_until TIMESTAMPTZ, updated_at TIMESTAMPTZ DEFAULT now())`;
     await sql`CREATE TABLE IF NOT EXISTS team_codes (id SERIAL PRIMARY KEY, clinic_id INT, role TEXT, code_hash TEXT UNIQUE, used_by INT, used_at TIMESTAMPTZ, cancelled_at TIMESTAMPTZ, expires_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT now())`;
+    // نظام النوبة QR: رمز خاص بكل عيادة للصفحات العامة، ونمر اليوم في جدول بوحدو
+    // باش التسلسل يكون ذري (unique) وما يتخلطش بين العيادات.
+    await sql`ALTER TABLE clinics ADD COLUMN IF NOT EXISTS queue_token TEXT`;
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS clinics_queue_token_idx ON clinics(queue_token) WHERE queue_token IS NOT NULL`;
+    await sql`CREATE TABLE IF NOT EXISTS queue_tickets (id SERIAL PRIMARY KEY, clinic_id INT, day DATE, number INT, token_hash TEXT, status TEXT DEFAULT 'waiting', created_at TIMESTAMPTZ DEFAULT now(), called_at TIMESTAMPTZ, done_at TIMESTAMPTZ, UNIQUE(clinic_id, day, number))`;
   })();
   return ready;
 }
@@ -203,7 +208,7 @@ async function saveData(sql, clinicId, data) {
 }
 async function auth(sql, token) {
   if (!token) return null;
-  const rows = await sql`SELECT a.*, c.name AS clinic_name, c.specialty, c.doctor_name, c.phone AS clinic_phone, c.address, c.google_review_url, c.reminder_months, c.status AS clinic_status, c.is_demo
+  const rows = await sql`SELECT a.*, c.name AS clinic_name, c.specialty, c.doctor_name, c.phone AS clinic_phone, c.address, c.google_review_url, c.reminder_months, c.status AS clinic_status, c.is_demo, c.queue_token
     FROM sessions s JOIN accounts a ON a.id=s.account_id JOIN clinics c ON c.id=a.clinic_id WHERE s.token=${tokenHash(token)} AND (s.expires_at IS NULL OR s.expires_at > now()) AND s.created_at > now() - interval '30 days'`;
   return rows[0] || null;
 }
@@ -212,15 +217,62 @@ async function makeSession(sql, accountId) {
   await sql`INSERT INTO sessions (token, account_id, expires_at) VALUES (${tokenHash(token)}, ${accountId}, now() + interval '30 days')`;
   return token;
 }
+// ---------- نظام النوبة QR ----------
+// الصفحات العامة (تيليفون المريض + تلفاز الانتظار) كتشوف غير النمر والحالة:
+// حتى اسم ولا هاتف ولا معلومة مريض ما كتخرج. الرمز في QR خاص بكل عيادة وما كيتخمنش.
+async function ensureQueueToken(sql, acc) {
+  if (acc.queue_token) return acc.queue_token;
+  const tok = crypto.randomBytes(24).toString("hex");
+  await sql`UPDATE clinics SET queue_token=${tok} WHERE id=${acc.clinic_id} AND queue_token IS NULL`;
+  const rows = await sql`SELECT queue_token FROM clinics WHERE id=${acc.clinic_id}`;
+  acc.queue_token = rows.length ? rows[0].queue_token : tok;
+  return acc.queue_token;
+}
+async function queueRows(sql, clinicId) {
+  return sql`SELECT id, number, status, token_hash, created_at, called_at, done_at FROM queue_tickets
+    WHERE clinic_id=${clinicId} AND day=(now() AT TIME ZONE 'Africa/Casablanca')::date ORDER BY number`;
+}
+function queueSummary(rows, ticketToken) {
+  const called = rows.find(r => r.status === "called") || null;
+  const waiting = rows.filter(r => r.status === "waiting");
+  const durations = rows.filter(r => r.status === "done" && r.called_at && r.done_at)
+    .map(r => (new Date(r.done_at) - new Date(r.called_at)) / 60000).filter(m => m > 0 && m < 240);
+  const avg = durations.length
+    ? Math.min(60, Math.max(5, Math.round(durations.reduce((a, b) => a + b, 0) / durations.length)))
+    : 15;
+  let ticket = null;
+  if (ticketToken) {
+    const mine = rows.find(r => r.token_hash === tokenHash(ticketToken));
+    if (mine) {
+      const ahead = mine.status === "waiting"
+        ? waiting.filter(r => r.number < mine.number).length + (called ? 1 : 0) : 0;
+      ticket = { number: mine.number, status: mine.status, ahead, etaMinutes: ahead * avg };
+    }
+  }
+  return { current: called ? called.number : null, waiting: waiting.length,
+    next: waiting.slice(0, 5).map(r => r.number), avgMinutes: avg, ticket };
+}
+async function clinicByQueueToken(sql, tok) {
+  if (!/^[a-f0-9]{32,64}$/.test(String(tok || ""))) return null;
+  const rows = await sql`SELECT id, name, status, is_demo FROM clinics WHERE queue_token=${String(tok)}`;
+  const c = rows[0];
+  if (!c || c.status !== "approved" || c.is_demo) return null;
+  return c;
+}
 async function stateFor(sql, acc) {
   const data = await getData(sql, acc.clinic_id);
   if (normalize(data, !!acc.is_demo)) await saveData(sql, acc.clinic_id, data);
   const team = await sql`SELECT id, username, display_name, role, status FROM accounts WHERE clinic_id=${acc.clinic_id} ORDER BY id`;
   let pending = [];
   if (isAppOwner(acc)) pending = await sql`SELECT a.id, a.display_name, a.username, c.name AS clinic_name, c.specialty FROM accounts a JOIN clinics c ON c.id=a.clinic_id WHERE a.status='pending' ORDER BY a.id`;
-  return { ok: true,
+  const queueToken = await ensureQueueToken(sql, acc);
+  const qRows = await queueRows(sql, acc.clinic_id);
+  const queue = { ...queueSummary(qRows, null),
+    tickets: qRows.map(r => ({ id: r.id, number: r.number, status: r.status,
+      createdAt: r.created_at, calledAt: r.called_at })) };
+  return { ok: true, queue,
     account: { id: acc.id, displayName: acc.display_name, username: acc.username, role: acc.role, clinicId: acc.clinic_id, isGlobalAdmin: !!acc.is_global_admin, isAppOwner: isAppOwner(acc) },
-    clinic: { id: acc.clinic_id, name: acc.clinic_name, specialty: acc.specialty, doctorName: acc.doctor_name, phone: acc.clinic_phone, address: acc.address, googleReviewUrl: acc.google_review_url, reminderMonths: acc.reminder_months, isDemo: !!acc.is_demo },
+    clinic: { id: acc.clinic_id, name: acc.clinic_name, specialty: acc.specialty, doctorName: acc.doctor_name, phone: acc.clinic_phone, address: acc.address, googleReviewUrl: acc.google_review_url, reminderMonths: acc.reminder_months, isDemo: !!acc.is_demo, queueToken },
     team, pending, ...filterForRole(data, acc.role) };
 }
 
@@ -359,12 +411,67 @@ module.exports = async (req, res) => {
       return send({ ok: true, message: "طلب الحجز وصل، العيادة غادي تأكد ليك" });
     }
 
+    if (action === "queuestate" || action === "queuetake") {
+      const clinic = await clinicByQueueToken(sql, body.queueToken);
+      if (!clinic) return send({ ok: false, error: "هاد الرابط ما صالحش — سكاني QR ديال العيادة من جديد" }, 404);
+      if (action === "queuestate") {
+        const rows = await queueRows(sql, clinic.id);
+        return send({ ok: true, clinicName: clinic.name, ...queueSummary(rows, body.ticketToken) });
+      }
+      const rows = await queueRows(sql, clinic.id);
+      if (rows.filter(r => r.status === "waiting").length >= 100)
+        return send({ ok: false, error: "قاعة الانتظار عامرة دابا — سول الاستقبال" }, 409);
+      if (rows.length >= 500)
+        return send({ ok: false, error: "سالات نمر اليوم — سول الاستقبال" }, 409);
+      const ticketToken = crypto.randomBytes(24).toString("hex");
+      let inserted = null;
+      for (let attempt = 0; attempt < 5 && !inserted; attempt++) {
+        try {
+          const r = await sql`INSERT INTO queue_tickets (clinic_id, day, number, token_hash)
+            SELECT ${clinic.id}, (now() AT TIME ZONE 'Africa/Casablanca')::date,
+              COALESCE(MAX(number),0)+1, ${tokenHash(ticketToken)}
+            FROM queue_tickets WHERE clinic_id=${clinic.id} AND day=(now() AT TIME ZONE 'Africa/Casablanca')::date
+            RETURNING id, number`;
+          inserted = r[0];
+        } catch (e) { if (e.code !== "23505" && !/unique|duplicate/i.test(String(e.message || e))) throw e; }
+      }
+      if (!inserted) return send({ ok: false, error: "وقع ازدحام — عاود المحاولة" }, 409);
+      const after = await queueRows(sql, clinic.id);
+      return send({ ok: true, clinicName: clinic.name, ticketToken,
+        ...queueSummary(after, ticketToken) });
+    }
+
     const acc = await auth(sql, body.token);
     if (!acc) return send({ ok: false, error: "خاصك تدخل من جديد" }, 401);
     if (acc.status !== "approved" || acc.clinic_status !== "approved") return send({ ok: false, error: "الحساب ولا العيادة موقفين" }, 403);
     if (body.clinicId !== undefined && Number(body.clinicId) !== Number(acc.clinic_id)) return send({ ok: false, error: "ممنوع — هاد العيادة ماشي ديالك" }, 403);
     if (action === "getstate") return send(await stateFor(sql, acc));
     if (action === "logout") { await sql`DELETE FROM sessions WHERE token=${tokenHash(body.token)}`; return send({ ok: true }); }
+    if (["queuecallnext","queuefinish","queuecancel","queuerotate"].includes(action)) {
+      if (acc.is_demo) return send({ ok: false, error: "النوبة في المثال كتخدم محلياً في الجهاز" }, 403);
+      if (action === "queuerotate") {
+        if (acc.role !== "admin") return send({ ok: false, error: "تبدال رابط النوبة غير لمدير العيادة" }, 403);
+        const tok = crypto.randomBytes(24).toString("hex");
+        await sql`UPDATE clinics SET queue_token=${tok} WHERE id=${acc.clinic_id}`;
+        acc.queue_token = tok;
+        return send(await stateFor(sql, acc));
+      }
+      if (action === "queuecallnext") {
+        await sql`UPDATE queue_tickets SET status='done', done_at=now()
+          WHERE clinic_id=${acc.clinic_id} AND day=(now() AT TIME ZONE 'Africa/Casablanca')::date AND status='called'`;
+        await sql`UPDATE queue_tickets SET status='called', called_at=now()
+          WHERE id=(SELECT id FROM queue_tickets WHERE clinic_id=${acc.clinic_id}
+            AND day=(now() AT TIME ZONE 'Africa/Casablanca')::date AND status='waiting' ORDER BY number LIMIT 1)
+          AND status='waiting'`;
+      } else if (action === "queuefinish") {
+        await sql`UPDATE queue_tickets SET status='done', done_at=now()
+          WHERE clinic_id=${acc.clinic_id} AND day=(now() AT TIME ZONE 'Africa/Casablanca')::date AND status='called'`;
+      } else if (action === "queuecancel") {
+        await sql`UPDATE queue_tickets SET status='cancelled'
+          WHERE id=${Number(body.ticketId) || 0} AND clinic_id=${acc.clinic_id} AND status IN ('waiting','called')`;
+      }
+      return send(await stateFor(sql, acc));
+    }
 
     if (action === "approve" && isAppOwner(acc)) {
       const rows = await sql`SELECT clinic_id FROM accounts WHERE id=${body.accountId}`;
