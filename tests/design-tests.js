@@ -38,7 +38,7 @@ ok(app.includes("التشخيص محجوب"), "الواجهة كتوضح الح�
 ok(/60/.test(api) && app.includes("دقيقة وحدة"), "كود التفعيل دقيقة");
 
 // النسخة والأيقونات
-ok(version.versionName === "2.1" && version.versionCode === 10, "نسخة 2.1 بلا تبديل versionCode");
+ok(version.versionName === "2.1" && version.versionCode === 11, "نسخة 2.1 بـversionCode 11");
 for (const s of ["avatar-btn","next-avatar","service-side","head-actions"]) ok(app.includes(s), "تركيبة الصورة ناقصة: "+s);
 ok(css.includes(".cta-plus{position:absolute"), "زر ذهبي بدائرة + بحال الصورة");
 for (const f of ["icon-192.png", "icon-512.png", "icon-maskable-512.png"])
