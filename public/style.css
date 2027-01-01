@@ -276,3 +276,42 @@ display:flex;align-items:center;gap:9px}
 @media (min-width:1024px){.desk-dash{display:block}}
 
 @media (min-width:1024px){.side-brand b{font-size:14px}}
+
+/* نظام النوبة QR */
+.queue-now{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px}
+.queue-now>div{background:rgba(217,164,65,.07);border:1px solid rgba(217,164,65,.3);border-radius:15px;padding:12px;text-align:center}
+.queue-now small{display:block;color:#9fc6b2;font-size:12.5px}
+.queue-now b{display:block;font-size:34px;color:#fff;line-height:1.25}
+.queue-qr{display:flex;gap:16px;align-items:flex-start;margin-top:12px;flex-wrap:wrap}
+.qr-box{background:#fff;border-radius:14px;padding:8px;line-height:0;flex:0 0 auto}
+.qr-box svg{width:150px;height:150px}
+.queue-qr>div:last-child{flex:1;min-width:220px}
+.poster{text-align:center}
+.poster .qr-box{display:inline-block}
+.poster .big-qr svg{width:min(320px,75vw);height:auto}
+.pub-wrap{max-width:520px;margin:24px auto;text-align:center}
+.pub-logo{width:110px;height:110px;border-radius:26px;object-fit:cover;border:1px solid rgba(217,164,65,.55)}
+.pub-wrap h1{color:#e9c46a;margin:10px 0 4px}
+.pub-card small{color:#9fc6b2}
+.big-number{font-size:120px;font-weight:900;color:#fff;line-height:1.1}
+.current-number{font-size:64px;font-weight:900;color:#e9c46a;line-height:1.15}
+.pub-status{font-size:20px;font-weight:800;color:#f3ead2}
+.pub-status.ok{color:#8fe6b6}
+.queue-alert{background:#14532d;border:2px solid #2ecc71;color:#fff;font-size:24px;font-weight:900;
+border-radius:16px;padding:18px;margin:14px 0;animation:queuepulse 1s ease-in-out infinite alternate}
+.queue-alert.soon{background:#7a4a12;border-color:#e9a13b}
+@keyframes queuepulse{from{transform:scale(1)}to{transform:scale(1.03)}}
+.tv-wrap{max-width:1200px;margin:0 auto;text-align:center;padding:10px}
+.tv-head{display:flex;align-items:center;gap:16px;text-align:right;margin-bottom:18px}
+.tv-head img{width:84px;height:84px;border-radius:20px;object-fit:cover;border:1px solid rgba(217,164,65,.55)}
+.tv-head h1{color:#e9c46a;margin:0;font-size:40px}
+.tv-head p{color:#9fc6b2;margin:2px 0 0;font-size:20px}
+.tv-head button{margin-inline-start:auto}
+.tv-current{background:linear-gradient(180deg,rgba(18,68,50,.92),rgba(7,35,26,.95));
+border:2px solid rgba(217,164,65,.65);border-radius:28px;padding:26px 16px}
+.tv-current small{color:#9fc6b2;font-size:26px}
+.tv-number{font-size:min(38vw,340px);font-weight:900;color:#fff;line-height:1.05}
+.tv-current p{font-size:30px;color:#f0d48a;font-weight:800;margin:6px 0 0}
+.tv-next{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:20px;font-size:24px;color:#9fc6b2;flex-wrap:wrap}
+.tv-next b{background:rgba(217,164,65,.12);border:1px solid rgba(217,164,65,.55);color:#fff;
+border-radius:14px;padding:10px 22px;font-size:34px}

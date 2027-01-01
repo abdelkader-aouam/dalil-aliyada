@@ -33,6 +33,16 @@ function captureDemoSeed(){
   docFilter="all"; search="";
   demoSeed = {};
   for(const k of DEMO_COLLS) demoSeed[k] = structuredClone(S[k]||[]);
+  if(!S.queue || !(S.queue.tickets||[]).length){
+    const now=Date.now();
+    S.queue={current:3,waiting:3,next:[4,5,6],avgMinutes:15,tickets:[
+      {id:"dq1",number:1,status:"done",createdAt:new Date(now-50*60000).toISOString(),calledAt:new Date(now-45*60000).toISOString()},
+      {id:"dq2",number:2,status:"done",createdAt:new Date(now-40*60000).toISOString(),calledAt:new Date(now-30*60000).toISOString()},
+      {id:"dq3",number:3,status:"called",createdAt:new Date(now-25*60000).toISOString(),calledAt:new Date(now-8*60000).toISOString()},
+      {id:"dq4",number:4,status:"waiting",createdAt:new Date(now-18*60000).toISOString()},
+      {id:"dq5",number:5,status:"waiting",createdAt:new Date(now-11*60000).toISOString()},
+      {id:"dq6",number:6,status:"waiting",createdAt:new Date(now-4*60000).toISOString()}]};
+  }
   if(S.account.role==="admin" && !(S.pending||[]).length)
     S.pending = [{id:-1,clinic_name:"مثال — عيادة النور (fake)",display_name:"مثال — د. سارة",specialty:"generale"}];
 }
@@ -305,6 +315,7 @@ function viewToday(){
         ${next?`<button class="big" onclick="${next.patientId?`openPatient('${next.patientId}')`:"tab='calendar';render()"}">عيط للمريض الجاي — ${esc(next.patientName)}</button>`:""}
       </aside>
     </div>
+    <div style="grid-column:1/-1">${queueCard()}</div>
     <div class="card desk-patients"><h2>لائحة المرضى <span class="badge">${S.patients.length} مريض</span>
       <button class="small" style="float:left" onclick="patientForm()">+ زيد مريض</button></h2>
       <div class="tbl-wrap"><table class="tbl patients-tbl">
@@ -343,6 +354,7 @@ function viewToday(){
     ${waiting.length?waiting.map(a=>apptItem(a)).join(""):`<p class="muted">حتى واحد ما كيتسنى دابا.</p>`}
     ${chair.length?`<h3>في الكرسي (${chair.length})</h3>${chair.map(a=>apptItem(a)).join("")}`:""}
     <p class="muted">سالا اليوم: ${list.filter(a=>a.status==="done").length} · ما جاش اليوم: ${list.filter(a=>a.status==="no_show").length} · ما جاش هاد الشهر: ${S.appointments.filter(a=>a.status==="no_show"&&String(a.date).startsWith(t.slice(0,7))).length}</p></div>
+  ${queueCard()}
   <div class="card"><h2>مواعيد اليوم <button class="small fix" style="float:left" onclick="apptForm()">+ موعد</button></h2>
     ${list.length?list.map(a=>apptItem(a)).join(""):`<p class="muted">ما كاين حتى موعد اليوم.</p>`}</div></div>`;
 }
@@ -905,6 +917,243 @@ async function saveSettings(){
     S=await api({action:"settings",...vals}); render(); alert("تحفظات الإعدادات");
   }catch(e){ err(e); }
 }
+
+// ---------- نظام النوبة QR ----------
+// المريض كيسكاني QR ديال العيادة، كياخد نمرة، وكيتبع في تيليفونو شحال قبلو.
+// التلفاز في قاعة الانتظار كيعرض النمرة الحالية بصوت. الصفحات العامة فيها غير النمر.
+function queueUrl(kind){
+  const tok=isDemo()?"demo":(S.clinic.queueToken||"");
+  return location.origin+location.pathname+"?"+kind+"="+tok;
+}
+function qrSvg(text){
+  try{ const qr=qrcode(0,"M"); qr.addData(text); qr.make();
+    return qr.createSvgTag({cellSize:6,margin:12,scalable:true});
+  }catch(e){ return '<p class="muted">ما قدرناش نصايبو QR</p>'; }
+}
+function demoQueueRecalc(){
+  const t=S.queue.tickets||[];
+  const called=t.find(x=>x.status==="called");
+  const waiting=t.filter(x=>x.status==="waiting");
+  S.queue.current=called?called.number:null;
+  S.queue.waiting=waiting.length;
+  S.queue.next=waiting.slice(0,5).map(x=>x.number);
+}
+function queueCard(){
+  const q=S.queue||{current:null,waiting:0,next:[],avgMinutes:15,tickets:[]};
+  const waiting=(q.tickets||[]).filter(t=>t.status==="waiting");
+  const called=(q.tickets||[]).find(t=>t.status==="called");
+  return `<div class="card queue-card"><h2>نظام النوبة QR${isDemo()?" — مثال fake":""}</h2>
+    <div class="queue-now"><div><small>النمرة الحالية</small><b>${q.current??"—"}</b></div>
+    <div><small>كيتناو</small><b>${q.waiting||0}</b></div>
+    <div><small>الوقت التقريبي لكل واحد</small><b>${q.avgMinutes||15} دقيقة</b></div></div>
+    <div class="row"><button class="big" style="flex:2" onclick="queueCallNext()">عيط للجاي${waiting.length?" — نمرة "+waiting[0].number:""}</button>
+    ${called?`<button class="ghost" onclick="queueFinish()">سالا نمرة ${called.number}</button>`:""}</div>
+    ${waiting.length?waiting.map(t=>`<div class="item"><b>نمرة ${t.number}</b> <span class="badge warn">كيتنى</span>
+      <button class="small danger" style="float:left" onclick="if(confirm('تلغي نمرة ${t.number}؟'))queueCancel('${t.id}')">إلغاء</button></div>`).join("")
+      :`<p class="muted">حتى نمرة ما كتنى دابا. المريض يسكاني QR وياخد نمرتو.</p>`}
+    <div class="queue-qr"><div class="qr-box">${qrSvg(queueUrl("queue"))}</div>
+      <div><b>QR ديال المرضى</b><p class="muted">علّقو في الاستقبال: المريض يسكان، ياخد نمرة، ويتبع نوبتو في تيليفونو.</p>
+      <div class="row"><button class="small" onclick="queuePoster()">طبع ملصق QR</button>
+      <button class="small ghost" onclick="copyText(queueUrl('queue'))">نسخ رابط المرضى</button></div>
+      <div class="row"><a class="btn small ghost" target="_blank" href="${esc(queueUrl("tv"))}">فتح صفحة التلفاز</a>
+      <button class="small ghost" onclick="copyText(queueUrl('tv'))">نسخ رابط التلفاز</button></div>
+      <p class="muted">التلفاز: افتح رابط التلفاز في متصفح التلفاز ولا بوكس Android، وفعّل الصوت مرة وحدة.</p>
+      ${S.account.role==="admin"?`<button class="small ghost" onclick="if(confirm('تبدل رابط النوبة؟ QR القديم غادي يوقف ويخصك تطبع واحد جديد.'))queueRotate()">بدل رابط النوبة</button>`:""}
+      </div></div></div>`;
+}
+async function queueAction(action,extra){
+  if(isDemo()){
+    const t=S.queue.tickets;
+    if(action==="queuecallnext"){
+      const cur=t.find(x=>x.status==="called"); if(cur)cur.status="done";
+      const nxt=t.find(x=>x.status==="waiting");
+      if(nxt){nxt.status="called";nxt.calledAt=new Date().toISOString();}
+      else if(!cur){ toast("حتى نمرة ما كتنى في المثال","bad"); return; }
+    }else if(action==="queuefinish"){
+      const cur=t.find(x=>x.status==="called"); if(cur)cur.status="done";
+    }else if(action==="queuecancel"){
+      const x=t.find(y=>String(y.id)===String(extra.ticketId)); if(x)x.status="cancelled";
+    }else if(action==="queuerotate"){
+      toast("في المثال الرابط ما كيتبدلش — في العيادة الحقيقية كيتصايب رابط جديد وQR القديم كيوقف","ok"); return;
+    }
+    demoQueueRecalc(); render(false,true); toast("تسجل في المثال ✓","ok"); return;
+  }
+  try{ S=await api({action,...(extra||{})}); render(false,true); toast("تسجل ✓","ok"); }
+  catch(e){ err(e); }
+}
+const queueCallNext=()=>queueAction("queuecallnext");
+const queueFinish=()=>queueAction("queuefinish");
+const queueCancel=id=>queueAction("queuecancel",{ticketId:id});
+const queueRotate=()=>queueAction("queuerotate");
+function queuePoster(){
+  const url=queueUrl("queue");
+  modal(`<h2>ملصق QR — علّقو في الاستقبال</h2>
+    <div class="poster"><div class="qr-box big-qr">${qrSvg(url)}</div>
+    <h3>${esc(S.clinic.name)}</h3><p>سكاني وخد نمرة النوبة ديالك، وتبعها في تيليفونك</p></div>
+    <div class="row"><button onclick="printQueuePoster()">طبع الملصق</button>
+    <button class="ghost" onclick="closeModal()">سد</button></div>`);
+}
+function printQueuePoster(){
+  const w=window.open("","_blank");
+  if(!w){ alert("المتصفح حبس النافذة — سمح بالنوافذ وعاود"); return; }
+  w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>نوبة — ${esc(S.clinic.name)}</title>
+    <style>body{font-family:system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#04150f}
+    svg{width:420px;height:420px}h1{font-size:44px}p{font-size:26px}</style></head><body>
+    <h1>${esc(S.clinic.name)}</h1>${qrSvg(queueUrl("queue"))}
+    <p>سكاني وخد نمرة النوبة ديالك، وتبعها في تيليفونك</p>
+    <script>window.onload=()=>window.print()<\/script></body></html>`);
+  w.document.close();
+}
+
+// ----- الصفحات العامة: تيليفون المريض + تلفاز الانتظار -----
+const urlParams=new URLSearchParams(location.search);
+const pubQueueToken=urlParams.get("queue"), pubTvToken=urlParams.get("tv");
+let pubTimer=null, tvSound=false, lastTvCurrent=undefined, alertedTicket="";
+async function pubApi(body){
+  const r=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({ok:false,error:"خطأ في الاتصال"}));
+  if(!j.ok) throw new Error(j.error||"وقع مشكل");
+  return j;
+}
+function beep(times){
+  try{
+    const ctx=beep.ctx||(beep.ctx=new (window.AudioContext||window.webkitAudioContext)());
+    for(let i=0;i<(times||1);i++){
+      const o=ctx.createOscillator(),g=ctx.createGain();
+      o.frequency.value=880; o.connect(g); g.connect(ctx.destination);
+      const t=ctx.currentTime+i*0.35;
+      g.gain.setValueAtTime(0.001,t); g.gain.exponentialRampToValueAtTime(0.4,t+0.03);
+      g.gain.exponentialRampToValueAtTime(0.001,t+0.28);
+      o.start(t); o.stop(t+0.3);
+    }
+  }catch(e){}
+}
+// ديمو عام محلي: نمر fake كتقدم بوحدها باش التجربة تبان خدامة بلا سيرفر
+function demoPub(){
+  let d=null;
+  try{ d=JSON.parse(localStorage.getItem("iyada-demo-queue")||"null"); }catch(e){}
+  if(!d||Date.now()-d.at>2*3600*1000) d={current:3,seq:7,mine:null,at:Date.now(),stepAt:Date.now()};
+  while(Date.now()-d.stepAt>25000 && d.current<d.seq){ d.current++; d.stepAt+=25000; }
+  localStorage.setItem("iyada-demo-queue",JSON.stringify(d));
+  return d;
+}
+function demoPubState(){
+  const d=demoPub();
+  const waiting=Math.max(0,d.seq-d.current);
+  let ticket=null;
+  if(d.mine){
+    const status=d.mine<d.current?"done":d.mine===d.current?"called":"waiting";
+    const ahead=status==="waiting"?d.mine-d.current:0;
+    ticket={number:d.mine,status,ahead,etaMinutes:ahead*15};
+  }
+  return {ok:true,clinicName:"عيادة مثال — للتجربة",current:d.current,waiting,
+    next:Array.from({length:Math.min(5,waiting)},(_,i)=>d.current+1+i),avgMinutes:15,ticket,demo:true};
+}
+function patientView(){
+  $("#app").innerHTML=`<main><div class="pub-wrap" id="pub-box">
+    <p class="muted">كنحمل النوبة…</p></div></main>`;
+  const load=async()=>{
+    try{
+      let st;
+      if(pubQueueToken==="demo") st=demoPubState();
+      else{
+        const saved=localStorage.getItem("iyada-ticket-"+pubQueueToken)||"";
+        st=await pubApi({action:"queuestate",queueToken:pubQueueToken,ticketToken:saved});
+        if(saved&&!st.ticket) localStorage.removeItem("iyada-ticket-"+pubQueueToken);
+      }
+      renderPatient(st);
+    }catch(e){
+      $("#pub-box").innerHTML=`<div class="card"><h2>النوبة</h2><div class="err">${esc(e.message)}</div>
+      <button class="big" onclick="location.reload()">عاود المحاولة</button></div>`;
+    }
+  };
+  load(); pubTimer=setInterval(load,5000);
+}
+function renderPatient(st){
+  const t=st.ticket;
+  let alertHtml="";
+  if(t&&t.status==="called"){
+    alertHtml=`<div class="queue-alert">نوبتك دابا — تفضل بالدخول</div>`;
+    if(alertedTicket!=="called-"+t.number){ alertedTicket="called-"+t.number; beep(3); if(navigator.vibrate)navigator.vibrate([300,150,300]); }
+  }else if(t&&t.status==="waiting"&&t.ahead<=1){
+    alertHtml=`<div class="queue-alert soon">قربات نوبتك — بقى قريب من قاعة الانتظار</div>`;
+    if(alertedTicket!=="soon-"+t.number){ alertedTicket="soon-"+t.number; beep(2); if(navigator.vibrate)navigator.vibrate(300); }
+  }
+  $("#pub-box").innerHTML=`
+    <img class="pub-logo" src="icon-512.png" alt="">
+    <h1>${esc(st.clinicName||"العيادة")}</h1>
+    ${st.demo?`<span class="demo-pill">مثال — بيانات للتجربة فقط</span>`:""}
+    ${alertHtml}
+    ${t?`<div class="card pub-card"><small>نمرتك</small><div class="big-number">${t.number}</div>
+      ${t.status==="called"?`<p class="pub-status ok">تعيط ليك — دخل من فضلك</p>`
+        :t.status==="done"?`<p class="pub-status">سالات نوبتك. إلا ما دخلتيش، سول الاستقبال.</p>
+          <button class="big ghost" onclick="forgetTicket()">خد نمرة جديدة</button>`
+        :`<p class="pub-status">${t.ahead===0?"انت الجاي":t.ahead===1?"بقى واحد قبلك":"بقاو "+t.ahead+" قبلك"}</p>
+          <p class="muted">الوقت التقريبي: حوالي ${t.etaMinutes} دقيقة</p>`}
+      </div>`
+    :`<div class="card pub-card"><p>خد نمرة النوبة ديالك وتبعها هنا في تيليفونك، بلا ما تبقى واقف في الصف.</p>
+      <button class="big" onclick="takeTicket()">خد نمرة</button></div>`}
+    <div class="card pub-card"><small>النمرة الحالية في العيادة</small>
+      <div class="current-number">${st.current??"—"}</div>
+      <p class="muted">كيتناو دابا: ${st.waiting}${st.next&&st.next.length?" · الجايين: "+st.next.join("، "):""}</p>
+      <p class="muted">الصفحة كتتحدث بوحدها. خليها محلولة باش يوصلك التنبيه ملي تقرب نوبتك.</p></div>`;
+}
+function forgetTicket(){
+  if(pubQueueToken==="demo"){
+    const d=demoPub(); d.mine=null; localStorage.setItem("iyada-demo-queue",JSON.stringify(d));
+  }else localStorage.removeItem("iyada-ticket-"+pubQueueToken);
+  alertedTicket=""; location.reload();
+}
+async function takeTicket(){
+  try{
+    beep(1);
+    if(pubQueueToken==="demo"){
+      const d=demoPub(); d.seq++; d.mine=d.seq;
+      localStorage.setItem("iyada-demo-queue",JSON.stringify(d));
+      renderPatient(demoPubState()); return;
+    }
+    const st=await pubApi({action:"queuetake",queueToken:pubQueueToken});
+    localStorage.setItem("iyada-ticket-"+pubQueueToken,st.ticketToken);
+    renderPatient(st);
+  }catch(e){ alert(e.message); }
+}
+function tvView(){
+  $("#app").innerHTML=`<main><div class="tv-wrap" id="tv-box">
+    <p class="muted">كنحمل قاعة الانتظار…</p></div></main>`;
+  const load=async()=>{
+    try{
+      const st=pubTvToken==="demo"?demoPubState()
+        :await pubApi({action:"queuestate",queueToken:pubTvToken});
+      renderTv(st);
+    }catch(e){
+      $("#tv-box").innerHTML=`<div class="card"><h2>قاعة الانتظار</h2><div class="err">${esc(e.message)}</div>
+      <button class="big" onclick="location.reload()">عاود المحاولة</button></div>`;
+    }
+  };
+  load(); pubTimer=setInterval(load,4000);
+}
+function renderTv(st){
+  $("#tv-box").innerHTML=`
+    <div class="tv-head"><img src="icon-512.png" alt=""><div>
+      <h1>${esc(st.clinicName||"العيادة")}</h1><p>قاعة الانتظار${st.demo?" — مثال fake":""}</p></div>
+      <button class="ghost" onclick="enableTvSound()">${tvSound?"الصوت خدام":"فعّل الصوت"}</button></div>
+    <div class="tv-current"><small>النمرة الحالية</small>
+      <div class="tv-number">${st.current??"—"}</div>
+      <p>${st.current?"تفضل بالدخول":"حتى نمرة ما تعيط ليها دابا"}</p></div>
+    <div class="tv-next"><span>الجايين:</span>
+      ${st.next&&st.next.length?st.next.map(n=>`<b>${n}</b>`).join(""):`<span class="muted">حتى واحد ما كيتنى</span>`}</div>`;
+  if(lastTvCurrent!==undefined&&st.current&&st.current!==lastTvCurrent&&tvSound){
+    beep(2);
+    try{
+      const u=new SpeechSynthesisUtterance("النمرة "+st.current+"، تفضل بالدخول");
+      u.lang="ar-MA"; speechSynthesis.cancel(); speechSynthesis.speak(u);
+    }catch(e){}
+  }
+  lastTvCurrent=st.current;
+}
+function enableTvSound(){ tvSound=true; beep(1); tvViewRefresh(); }
+function tvViewRefresh(){ const b=$("#tv-box button"); if(b)b.textContent="الصوت خدام"; }
+
 function render(keepFocus,preserveScroll){
   if(!S){ loginView(); return; }
   const scrollY=preserveScroll?window.scrollY:0;
@@ -937,6 +1186,15 @@ function armLock(){
 }
 ["click","keydown","touchstart"].forEach(ev=>document.addEventListener(ev,()=>{ if(S) armLock(); },{passive:true}));
 (async()=>{
+  if(pubQueueToken){ patientView(); return; }
+  if(pubTvToken){ tvView(); return; }
+  setInterval(async()=>{
+    if(!S||isDemo()||tab!=="today"||document.hidden) return;
+    if(document.querySelector("#modal .overlay")) return;
+    const f=document.activeElement;
+    if(f&&["INPUT","TEXTAREA","SELECT"].includes(f.tagName)) return;
+    try{ S=await api({action:"getstate"}); render(false,true); }catch(e){}
+  },20000);
   if(token){
     try{ S=await api({action:"getstate"}); captureDemoSeed(); render(); armLock(); return; }
     catch(e){ token=""; localStorage.removeItem("iyada-token"); }

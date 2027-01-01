@@ -1,6 +1,6 @@
 {
   "versionCode": 12,
-  "versionName": "2.4",
+  "versionName": "2.5",
   "apkUrl": "https://dalil-aliyada.vercel.app/dalil-aliyada.apk",
-  "notes": "Baron Clinique 2.4: قاع أزرار المثال خدامة بمعلومات fake، والحفظ في المثال محلي فقط بلا مساس ببيانات ولا حسابات حقيقية"
+  "notes": "Baron Clinique 2.5: نظام النوبة QR — المريض يسكان وياخد نمرة ويتبعها في تيليفونو، وتلفاز قاعة الانتظار يعرض النمرة الحالية بصوت"
 }
