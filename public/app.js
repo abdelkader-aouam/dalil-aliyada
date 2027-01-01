@@ -19,6 +19,7 @@ bell:'<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z"/><path d="M10 21a2.2 2.2 0 
 users:'<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5c.8-3 2.8-4.5 5.5-4.5s4.7 1.5 5.5 4.5"/><circle cx="17" cy="9.5" r="2.6"/><path d="M16.5 15c2 .2 3.4 1.5 4 4"/>',
 clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
 chev:'<path d="m14.5 5.5-6 6.5 6 6.5"/>',
+search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>',
 wa:'<path d="M12 3.5a8.5 8.5 0 0 0-7.3 12.8L3.5 20.5l4.3-1.1A8.5 8.5 0 1 0 12 3.5z"/><path d="M9 8.8c.3 2.6 3.6 5.9 6.2 6.2l1.3-1.6-2.3-1.1-1 .8c-.8-.5-1.6-1.3-2-2l.8-1L11 8z"/>'};
 const icon=(n,cls)=>`<svg class="ic ${cls||""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[n]||""}</svg>`;
 let S = null, tab = "today", calDate = today(), search = "", docFilter = "all";
@@ -211,7 +212,57 @@ function viewToday(){
     <span class="service-ic">${icon(ic)}</span>
     <span class="service-tx"><b>${title}</b><small>${sub}</small></span>
     <span class="service-side"><span class="service-chev">${icon("chev")}</span><span class="chip">${chip}</span></span></button>`;
+  const doctors=(S.team||[]).filter(m=>["admin","doctor","assistant"].includes(m.role));
+  const docCols=doctors.length?doctors:[{display_name:S.clinic.doctorName||S.account.displayName,role:"doctor"}];
+  const newPatients=S.patients.filter(p=>String(p.createdAt||"").startsWith(t.slice(0,7))).length;
+  const waitMins=a=>a.arrivedAt?Math.max(0,Math.round((Date.now()-a.arrivedAt)/60000)):null;
   return `
+  <div class="desk-dash desktop-only">
+    <div class="desk-top">
+      <div class="desk-search">${icon("search")}<input placeholder="قلب على مريض، موعد، طبيب…" oninput="search=this.value" onkeydown="if(event.key==='Enter'){tab='patients';render(true)}"></div>
+      <span class="desk-date">${icon("calendar")} ${esc(dateAr)}</span>
+      <button class="desk-today" onclick="tab='today';render()">اليوم</button>
+      <button class="bell-btn" aria-label="الرسائل" onclick="tab='messages';render()">${icon("bell")}${unread?`<span class="dot">${unread}</span>`:""}</button>
+      <button class="desk-new" onclick="apptForm()">+ موعد جديد</button>
+      <span class="desk-user"><b>${esc(S.account.displayName)}</b><small>${esc(S.clinic.address||"المغرب")}</small></span>
+    </div>
+    <div class="desk-title"><div><h2>المواعيد والمرضى</h2><p>نظرة شاملة على الكشوفات وقاعة الانتظار${S.clinic.isDemo?" — مثال، بيانات للتجربة فقط":""}</p></div>
+      <span class="desk-tabs"><b>النهار</b><button onclick="tab='calendar';render()">الأسبوع</button></span></div>
+    <div class="desk-grid">
+      <div class="desk-main">
+        <div class="desk-stats">
+          <div class="desk-stat"><span>مواعيد اليوم</span>${icon("calendar")}<b>${list.length}</b><small>سالا ${list.filter(a=>a.status==="done").length}</small></div>
+          <div class="desk-stat"><span>كيتناو</span>${icon("clock")}<b>${waiting.length}</b><small>${waiting.length?"أقدم واحد منذ "+Math.max(...waiting.map(a=>waitMins(a)||0))+" دقيقة":"قاعة الانتظار خاوية"}</small></div>
+          <div class="desk-stat"><span>في الكشف</span>${icon("users")}<b>${chair.length}</b><small>${docCols.length} طبيب/مساعد في الفريق</small></div>
+          <div class="desk-stat"><span>مرضى جداد</span>${icon("users")}<b>${S.patients.length}</b><small>مجموع الملفات${newPatients?" · "+newPatients+" هاد الشهر":""}</small></div>
+        </div>
+        <div class="card desk-plan"><h2>البلانينغ حسب الطبيب <button class="small ghost" style="float:left" onclick="tab='calendar';render()">شوف الكل</button></h2>
+          <div class="doc-cols">${docCols.map((d,i)=>`<div class="doc-col">
+            <div class="doc-head"><span class="next-avatar">${esc(String(d.display_name||"؟").trim().charAt(0))}</span>
+            <div><b>${esc(d.display_name)}</b><small>${esc(SPECIALTIES[S.clinic.specialty]||"")} · ${i===0&&chair.length?"في الكشف":"متوفر"}</small></div></div>
+            ${(i===0?list:[]).map(a=>`<button class="slot ${a.status==="in_chair"?"on":""}" onclick="${a.patientId?`openPatient('${a.patientId}')`:"tab='calendar';render()"}">
+              <span class="slot-time">${esc(a.time)}</span><span><b>${esc(a.patientName)}</b><small>${esc(a.type)} · ${STATUS[a.status]||a.status}</small></span></button>`).join("")||`<p class="muted">ما كاين حتى موعد مسند.</p>`}
+            <button class="slot-add" onclick="apptForm()">+ زيد موعد</button></div>`).join("")}</div></div>
+      </div>
+      <aside class="card desk-wait"><h2>${icon("clock")} قاعة الانتظار</h2><p class="muted">الحالة في الوقت الحقيقي · <span class="live-dot"></span> مباشر</p>
+        ${waiting.concat(chair).map((a,i)=>`<div class="wait-row"><span class="wait-num">A${i+1}</span>
+          <div><b>${esc(a.patientName)}</b><small>${esc(a.time)} · ${esc(a.type)}</small></div>
+          <span class="badge ${a.status==="in_chair"?"ok":"warn"}">${a.status==="in_chair"?"في الكشف":"كيتنى"}</span>
+          <small>${waitMins(a)!==null?waitMins(a)+" دق":""}</small></div>`).join("")||`<p class="muted">حتى واحد ما كيتنى دابا.</p>`}
+        ${next?`<button class="big" onclick="${next.patientId?`openPatient('${next.patientId}')`:"tab='calendar';render()"}">عيط للمريض الجاي — ${esc(next.patientName)}</button>`:""}
+      </aside>
+    </div>
+    <div class="card desk-patients"><h2>لائحة المرضى <span class="badge">${S.patients.length} مريض</span>
+      <button class="small" style="float:left" onclick="patientForm()">+ زيد مريض</button></h2>
+      <div class="tbl-wrap"><table class="tbl patients-tbl">
+      <thead><tr><th>المريض</th><th>الهاتف</th><th>التغطية</th><th>الساعة</th><th>النوع</th><th>الحالة</th><th>المتبقي</th></tr></thead>
+      <tbody>${S.patients.slice(0,8).map(p=>{const a=list.find(x=>x.patientId===p.id);return `<tr onclick="openPatient('${p.id}')" style="cursor:pointer">
+        <td><b>${esc(p.name)}</b></td><td>${esc(p.phone||"")}</td><td><span class="badge">${esc(p.insurer||"")}</span></td>
+        <td>${a?esc(a.time):"—"}</td><td>${a?esc(a.type):"—"}</td>
+        <td>${a?`<span class="badge ${a.status==="done"?"ok":a.status==="arrived"?"warn":""}">${STATUS[a.status]||a.status}</span>`:"—"}</td>
+        <td><b>${money(remaining(p.id))}</b></td></tr>`}).join("")||`<tr><td colspan="7" class="muted">ما كاين حتى مريض.</td></tr>`}</tbody></table></div></div>
+  </div>
+  <div class="mobile-only">
   <div class="hero">
     <span class="date-pill">${icon("calendar")}${esc(dateAr)}${S.clinic.address?" · "+esc(S.clinic.address):""}</span>
     <h2 class="hero-title">شنو عندك <span>اليوم؟</span></h2>
@@ -240,7 +291,7 @@ function viewToday(){
     ${chair.length?`<h3>في الكرسي (${chair.length})</h3>${chair.map(a=>apptItem(a)).join("")}`:""}
     <p class="muted">سالا اليوم: ${list.filter(a=>a.status==="done").length} · ما جاش اليوم: ${list.filter(a=>a.status==="no_show").length} · ما جاش هاد الشهر: ${S.appointments.filter(a=>a.status==="no_show"&&String(a.date).startsWith(t.slice(0,7))).length}</p></div>
   <div class="card"><h2>مواعيد اليوم <button class="small fix" style="float:left" onclick="apptForm()">+ موعد</button></h2>
-    ${list.length?list.map(a=>apptItem(a)).join(""):`<p class="muted">ما كاين حتى موعد اليوم.</p>`}</div>`;
+    ${list.length?list.map(a=>apptItem(a)).join(""):`<p class="muted">ما كاين حتى موعد اليوم.</p>`}</div></div>`;
 }
 function viewCalendar(){
   const days=[0,1,2,3,4,5,6].map(i=>addDays(calDate,i));
@@ -249,8 +300,15 @@ function viewCalendar(){
     <input type="date" value="${calDate}" onchange="calDate=this.value;render()">
     <button class="ghost fix" onclick="calDate=addDays(calDate,7);render()">الأسبوع الجاي</button>
     <button class="fix" onclick="apptForm()">+ موعد</button></div></div>
-  ${days.map(d=>{const l=S.appointments.filter(a=>a.date===d).sort((a,b)=>a.time.localeCompare(b.time));
-    return `<div class="card"><h3>${d}${d===today()?" — اليوم":""} (${l.length})</h3>${l.length?l.map(a=>apptItem(a)).join(""):`<p class="muted">خاوي</p>`}</div>`}).join("")}`;
+  <div class="card desktop-only"><h2>أجندة الأسبوع</h2><div class="tbl-wrap"><table class="tbl agenda-tbl">
+    <thead><tr><th>النهار</th><th>الساعة</th><th>المريض</th><th>النوع</th><th>الحالة</th><th>الهاتف</th><th></th></tr></thead>
+    <tbody>${days.flatMap(d=>S.appointments.filter(a=>a.date===d).sort((a,b)=>a.time.localeCompare(b.time)).map(a=>`<tr>
+      <td>${esc(d)}${d===today()?" — اليوم":""}</td><td><b>${esc(a.time)}</b></td><td><b>${esc(a.patientName)}</b></td>
+      <td>${esc(a.type)}</td><td><span class="badge ${a.status==="pending_online"?"warn":a.status==="done"?"ok":""}">${STATUS[a.status]||a.status}</span></td>
+      <td>${esc(a.phone||"")}</td>
+      <td>${a.patientId?`<button class="small ghost" onclick="openPatient('${a.patientId}')">الملف</button>`:""}</td></tr>`)).join("")||`<tr><td colspan="7" class="muted">ما كاين حتى موعد هاد الأسبوع.</td></tr>`}</tbody></table></div></div>
+  <div class="mobile-only">${days.map(d=>{const l=S.appointments.filter(a=>a.date===d).sort((a,b)=>a.time.localeCompare(b.time));
+    return `<div class="card"><h3>${d}${d===today()?" — اليوم":""} (${l.length})</h3>${l.length?l.map(a=>apptItem(a)).join(""):`<p class="muted">خاوي</p>`}</div>`}).join("")}</div>`;
 }
 function apptForm(patientId){
   const sel=patientId?patient(patientId):null;
@@ -280,11 +338,17 @@ function viewPatients(){
   const list=S.patients.filter(p=>!q||p.name.includes(q)||(p.phone||"").includes(q)||(p.insuranceNumber||"").includes(q));
   return `<div class="card"><h2>المرضى (${S.patients.length}) <button class="small" style="float:left" onclick="patientForm()">+ مريض جديد</button></h2>
     <input placeholder="قلب بالاسم ولا الهاتف ولا رقم التغطية…" value="${esc(search)}" oninput="search=this.value;render(true)">
-    ${list.map(p=>`<div class="item" onclick="openPatient('${p.id}')" style="cursor:pointer"><b>${esc(p.name)}</b>
+    <div class="tbl-wrap desktop-only"><table class="tbl patients-tbl">
+      <thead><tr><th>المريض</th><th>الهاتف</th><th>التغطية</th><th>العمر</th><th>تنبيهات</th><th>المتبقي</th></tr></thead>
+      <tbody>${list.map(p=>`<tr onclick="openPatient('${p.id}')" style="cursor:pointer"><td><b>${esc(p.name)}</b></td>
+        <td>${esc(p.phone||"")}</td><td><span class="badge">${esc(p.insurer||"")}</span></td><td>${ageOf(p)||"—"}</td>
+        <td>${canClinical()&&medicalAlerts(p).length?`<span class="badge warn">تنبيه: ${esc(medicalAlerts(p)[0])}</span>`:""}${noShows(p.id)?`<span class="badge warn">ما جاش ${noShows(p.id)} مرة</span>`:""}</td>
+        <td><b>${money(remaining(p.id))}</b></td></tr>`).join("")||`<tr><td colspan="6" class="muted">ما لقينا حتى مريض.</td></tr>`}</tbody></table></div>
+    <div class="mobile-only">${list.map(p=>`<div class="item" onclick="openPatient('${p.id}')" style="cursor:pointer"><b>${esc(p.name)}</b>
       <span class="badge">${esc(p.insurer||"")}</span>${ageOf(p)?`<span class="badge">${ageOf(p)}</span>`:""}
       ${canClinical()&&medicalAlerts(p).length?`<span class="badge warn">تنبيه: ${esc(medicalAlerts(p)[0])}</span>`:""}
       ${noShows(p.id)?`<span class="badge warn">ما جاش ${noShows(p.id)} مرة</span>`:""}
-      <div class="muted">${esc(p.phone||"")} · المتبقي: ${money(remaining(p.id))}</div></div>`).join("")||`<p class="muted">ما لقينا حتى مريض.</p>`}</div>`;
+      <div class="muted">${esc(p.phone||"")} · المتبقي: ${money(remaining(p.id))}</div></div>`).join("")||`<p class="muted">ما لقينا حتى مريض.</p>`}</div></div>`;
 }
 function patientForm(prefill){
   const p=prefill||{};
@@ -765,8 +829,8 @@ function render(keepFocus,preserveScroll){
       <button class="avatar-btn" aria-label="حسابي" onclick="tab='more';render()">${esc(String(S.clinic.doctorName||S.account.displayName||"؟").trim().charAt(0))}</button>
     </div>
   </header>
-  <main>${views[tab]()}</main>
-  <nav>${[["today","الرئيسية","home"],["calendar","المواعيد","calendar"],["patients","الملفات","folder"],["messages","الرسائل","chat"],["more","حسابي","user"]].map(([k,v,ic])=>
+  <main class="view-${tab}">${views[tab]()}</main>
+  <nav><div class="side-brand desktop-only"><img src="icon-192.png?v=1.8" alt=""><div><b>${esc(S.clinic.name)}</b><small>BARON CLINIC</small></div></div>${[["today","الرئيسية","home"],["calendar","المواعيد","calendar"],["patients","الملفات","folder"],["messages","الرسائل","chat"],["more","حسابي","user"]].map(([k,v,ic])=>
     `<button class="${tab===k?"on":""}" onclick="tab='${k}';render()">${icon(ic)}<span>${v}</span>${k==="messages"&&unread?`<span class="dot">${unread}</span>`:""}</button>`).join("")}</nav>`;
   if(preserveScroll) window.scrollTo(0,scrollY);
   if(keepFocus){ const inp=document.querySelector("main input"); if(inp){ inp.focus(); inp.setSelectionRange(inp.value.length,inp.value.length); } }
