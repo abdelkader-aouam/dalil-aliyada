@@ -315,3 +315,16 @@ border:2px solid rgba(217,164,65,.65);border-radius:28px;padding:26px 16px}
 .tv-next{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:20px;font-size:24px;color:#9fc6b2;flex-wrap:wrap}
 .tv-next b{background:rgba(217,164,65,.12);border:1px solid rgba(217,164,65,.55);color:#fff;
 border-radius:14px;padding:10px 22px;font-size:34px}
+
+/* ===== دخول PC: شاشة كاملة ماشي عمود تيليفون (≥1024px) ===== */
+@media (min-width:1024px){
+  body:has(.login){padding-inline-start:0}
+  body:has(.login) nav{display:none!important}
+  main:has(.login){max-width:none;padding-inline:40px}
+  .login{max-width:1280px;margin:36px auto;display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+  .login .hero{grid-column:1/-1;width:170px;height:170px;margin:0 auto}
+  .login h1{grid-column:1/-1;font-size:52px;text-align:center;margin:0}
+  .login>p{grid-column:1/-1;text-align:center;font-size:17px;margin:0}
+  .login .card{margin:0;height:100%}
+  .login input,.login select,.login textarea{max-width:none}
+}
